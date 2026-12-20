@@ -547,6 +547,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search posts, comments and users
+         * @description The most relevant first (or the newest), with the text around each match. Users are found by name. Drafts, and the comments on them, are found by their author only. Changes are found within a few seconds.
+         */
+        get: operations["search"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -589,7 +609,7 @@ export interface components {
          * @description What went wrong, for programs
          * @enum {string}
          */
-        ErrorCode: "BAD_REQUEST" | "BAD_USER_INPUT" | "CONFLICT" | "FORBIDDEN" | "INTERNAL_SERVER_ERROR" | "METHOD_NOT_ALLOWED" | "NOT_FOUND" | "PAYLOAD_TOO_LARGE" | "TOO_MANY_REQUESTS" | "UNAUTHENTICATED" | "UNSUPPORTED_MEDIA_TYPE";
+        ErrorCode: "BAD_REQUEST" | "BAD_USER_INPUT" | "CONFLICT" | "FORBIDDEN" | "INTERNAL_SERVER_ERROR" | "METHOD_NOT_ALLOWED" | "NOT_FOUND" | "PAYLOAD_TOO_LARGE" | "SERVICE_UNAVAILABLE" | "TOO_MANY_REQUESTS" | "UNAUTHENTICATED" | "UNSUPPORTED_MEDIA_TYPE";
         /** @description The body of every error response */
         Error: {
             /** @example 400 */
@@ -856,6 +876,47 @@ export interface components {
         };
         UpdateCommentInput: {
             text?: string;
+        };
+        /** @enum {string} */
+        SearchType: "post" | "comment" | "user";
+        /** @enum {string} */
+        SearchSort: "relevance" | "newest";
+        /** @description A part of a field's text, which the query matched or not */
+        HighlightPart: {
+            text: string;
+            /** @description Whether the query matched this part */
+            match: boolean;
+        };
+        /** @description The text of a field around what the query matched: a title or name whole, a body or comment cut to about 160 characters */
+        Highlight: {
+            /** @enum {string} */
+            field: "title" | "body" | "text" | "name";
+            parts: components["schemas"]["HighlightPart"][];
+        };
+        /** @description A record the search found, with what of it matched */
+        SearchResult: {
+            type: components["schemas"]["SearchType"];
+            /**
+             * Format: float
+             * @description How well the record matches the query
+             */
+            score: number;
+            /** @description The after of the results that follow this one */
+            cursor: string;
+            highlights: components["schemas"]["Highlight"][];
+            /** @description The post, with its author, when type is post */
+            post?: components["schemas"]["Post"];
+            /** @description The comment, with its author and its post, when type is comment */
+            comment?: components["schemas"]["Comment"];
+            /** @description The user, when type is user */
+            user?: components["schemas"]["PublicUser"];
+        };
+        /** @description A page of search results */
+        SearchPage: {
+            data: components["schemas"]["SearchResult"][];
+            pageInfo: components["schemas"]["PageInfo"];
+            /** @description How many records the query finds in all */
+            totalCount: number;
         };
     };
     responses: never;
@@ -2651,6 +2712,87 @@ export interface operations {
             };
             /** @description An unexpected error, logged with the requestId (INTERNAL_SERVER_ERROR) */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    search: {
+        parameters: {
+            query: {
+                /** @description Words to find, with typos forgiven and the last word completed; "an exact phrase", -excluded, either | or, prefix*. 1 to 200 characters. */
+                q: string;
+                /** @description Only records of these types (every type by default) */
+                type?: components["schemas"]["SearchType"][];
+                /** @description Only posts and comments by this user */
+                author?: string;
+                /** @description Only records created at or after this time */
+                from?: string;
+                /** @description Only records created before this time */
+                to?: string;
+                /** @description relevance: the best matches first, then the newest; newest: the newest first */
+                sort?: components["schemas"]["SearchSort"];
+                /** @description The page size, between 1 and 50 */
+                first?: number;
+                /** @description The page after this cursor (a previous page's pageInfo.endCursor) */
+                after?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchPage"];
+                };
+            };
+            /** @description Invalid input (BAD_USER_INPUT, BAD_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in, or the session has ended (UNAUTHENTICATED) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many attempts: retry after the Retry-After header (TOO_MANY_REQUESTS) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description An unexpected error, logged with the requestId (INTERNAL_SERVER_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A service the endpoint needs is down for a moment: retry later (SERVICE_UNAVAILABLE) */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
