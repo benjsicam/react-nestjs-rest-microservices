@@ -17,6 +17,7 @@ export const ERROR_CODES = {
   METHOD_NOT_ALLOWED: 'METHOD_NOT_ALLOWED',
   NOT_FOUND: 'NOT_FOUND',
   PAYLOAD_TOO_LARGE: 'PAYLOAD_TOO_LARGE',
+  SERVICE_UNAVAILABLE: 'SERVICE_UNAVAILABLE',
   TOO_MANY_REQUESTS: 'TOO_MANY_REQUESTS',
   UNAUTHENTICATED: 'UNAUTHENTICATED',
   UNSUPPORTED_MEDIA_TYPE: 'UNSUPPORTED_MEDIA_TYPE'
@@ -38,6 +39,7 @@ export const ERROR_MESSAGES = {
   POST_NOT_FOUND: 'Post not found.',
   RECORD_NOT_FOUND: 'Record not found.',
   RESET_PASSWORD_FAILED: 'Error resetting password. Kindly check your passwords.',
+  SEARCH_UNAVAILABLE: 'Search is unavailable right now. Try again in a moment.',
   TOO_DEEP: (name: string, max: number): string => `${name} must not nest deeper than ${max} levels.`,
   TOO_MANY_ATTEMPTS: 'Too many attempts. Try again later.',
   UNEXPECTED: 'Unexpected error.',
@@ -63,6 +65,7 @@ const STATUSES: Record<ErrorCode, number> = {
   METHOD_NOT_ALLOWED: HttpStatus.METHOD_NOT_ALLOWED,
   NOT_FOUND: HttpStatus.NOT_FOUND,
   PAYLOAD_TOO_LARGE: HttpStatus.PAYLOAD_TOO_LARGE,
+  SERVICE_UNAVAILABLE: HttpStatus.SERVICE_UNAVAILABLE,
   TOO_MANY_REQUESTS: HttpStatus.TOO_MANY_REQUESTS,
   UNAUTHENTICATED: HttpStatus.UNAUTHORIZED,
   UNSUPPORTED_MEDIA_TYPE: HttpStatus.UNSUPPORTED_MEDIA_TYPE

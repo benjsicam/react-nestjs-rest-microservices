@@ -15,7 +15,9 @@ export const LIMITS = {
   /** A post's body, in characters */
   BODY_MAX_LENGTH: 20000,
   /** A comment, in characters */
-  COMMENT_MAX_LENGTH: 2000
+  COMMENT_MAX_LENGTH: 2000,
+  /** What to search for, in characters */
+  SEARCH_QUERY_MAX_LENGTH: 200
 } as const
 
 /** bcrypt reads 72 bytes at most: a longer password is refused, rather than cut short silently. */

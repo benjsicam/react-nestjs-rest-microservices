@@ -198,6 +198,7 @@ export class ErrorResponse {
       'METHOD_NOT_ALLOWED',
       'NOT_FOUND',
       'PAYLOAD_TOO_LARGE',
+      'SERVICE_UNAVAILABLE',
       'TOO_MANY_REQUESTS',
       'UNAUTHENTICATED',
       'UNSUPPORTED_MEDIA_TYPE'

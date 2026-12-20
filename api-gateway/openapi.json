@@ -2899,6 +2899,174 @@
           "users"
         ]
       }
+    },
+    "/search": {
+      "get": {
+        "description": "The most relevant first (or the newest), with the text around each match. Users are found by name. Drafts, and the comments on them, are found by their author only. Changes are found within a few seconds.",
+        "operationId": "search",
+        "parameters": [
+          {
+            "name": "q",
+            "required": true,
+            "in": "query",
+            "description": "Words to find, with typos forgiven and the last word completed; \"an exact phrase\", -excluded, either | or, prefix*. 1 to 200 characters.",
+            "schema": {
+              "minLength": 1,
+              "maxLength": 200,
+              "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "required": false,
+            "in": "query",
+            "description": "Only records of these types (every type by default)",
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/SearchType"
+              }
+            }
+          },
+          {
+            "name": "author",
+            "required": false,
+            "in": "query",
+            "description": "Only posts and comments by this user",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "description": "Only records created at or after this time",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "description": "Only records created before this time",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "required": false,
+            "in": "query",
+            "description": "relevance: the best matches first, then the newest; newest: the newest first",
+            "schema": {
+              "default": "relevance",
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SearchSort"
+                }
+              ]
+            }
+          },
+          {
+            "name": "first",
+            "required": false,
+            "in": "query",
+            "description": "The page size, between 1 and 50",
+            "schema": {
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "after",
+            "required": false,
+            "in": "query",
+            "description": "The page after this cursor (a previous page's pageInfo.endCursor)",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (BAD_USER_INPUT, BAD_REQUEST)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session has ended (UNAUTHENTICATED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts: retry after the Retry-After header (TOO_MANY_REQUESTS)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected error, logged with the requestId (INTERNAL_SERVER_ERROR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A service the endpoint needs is down for a moment: retry later (SERVICE_UNAVAILABLE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Search posts, comments and users",
+        "tags": [
+          "search"
+        ]
+      }
     }
   },
   "info": {
@@ -3077,6 +3245,7 @@
           "METHOD_NOT_ALLOWED",
           "NOT_FOUND",
           "PAYLOAD_TOO_LARGE",
+          "SERVICE_UNAVAILABLE",
           "TOO_MANY_REQUESTS",
           "UNAUTHENTICATED",
           "UNSUPPORTED_MEDIA_TYPE"
@@ -4060,6 +4229,145 @@
             "maxLength": 2000
           }
         }
+      },
+      "SearchType": {
+        "type": "string",
+        "enum": [
+          "post",
+          "comment",
+          "user"
+        ]
+      },
+      "SearchSort": {
+        "type": "string",
+        "enum": [
+          "relevance",
+          "newest"
+        ]
+      },
+      "HighlightPart": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "match": {
+            "type": "boolean",
+            "description": "Whether the query matched this part"
+          }
+        },
+        "description": "A part of a field's text, which the query matched or not",
+        "required": [
+          "text",
+          "match"
+        ]
+      },
+      "Highlight": {
+        "type": "object",
+        "properties": {
+          "field": {
+            "type": "string",
+            "enum": [
+              "title",
+              "body",
+              "text",
+              "name"
+            ]
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HighlightPart"
+            }
+          }
+        },
+        "description": "The text of a field around what the query matched: a title or name whole, a body or comment cut to about 160 characters",
+        "required": [
+          "field",
+          "parts"
+        ]
+      },
+      "SearchResult": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SearchType"
+              }
+            ]
+          },
+          "score": {
+            "type": "number",
+            "format": "float",
+            "description": "How well the record matches the query"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "The after of the results that follow this one"
+          },
+          "highlights": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Highlight"
+            }
+          },
+          "post": {
+            "description": "The post, with its author, when type is post",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Post"
+              }
+            ]
+          },
+          "comment": {
+            "description": "The comment, with its author and its post, when type is comment",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Comment"
+              }
+            ]
+          },
+          "user": {
+            "description": "The user, when type is user",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PublicUser"
+              }
+            ]
+          }
+        },
+        "description": "A record the search found, with what of it matched",
+        "required": [
+          "type",
+          "score",
+          "cursor",
+          "highlights"
+        ]
+      },
+      "SearchPage": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SearchResult"
+            }
+          },
+          "pageInfo": {
+            "$ref": "#/components/schemas/PageInfo"
+          },
+          "totalCount": {
+            "type": "integer",
+            "description": "How many records the query finds in all"
+          }
+        },
+        "description": "A page of search results",
+        "required": [
+          "data",
+          "pageInfo",
+          "totalCount"
+        ]
       }
     }
   }

@@ -18,7 +18,8 @@ export const ENV = {
   USERS_SVC_URL: 'USERS_SVC_URL',
   POSTS_SVC_URL: 'POSTS_SVC_URL',
   COMMENTS_SVC_URL: 'COMMENTS_SVC_URL',
-  MAILER_SVC_URL: 'MAILER_SVC_URL'
+  MAILER_SVC_URL: 'MAILER_SVC_URL',
+  SEARCH_SVC_URL: 'SEARCH_SVC_URL'
 } as const
 
 /** The values of NODE_ENV that change how the gateway behaves. */
