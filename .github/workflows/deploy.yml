@@ -56,6 +56,8 @@ jobs:
             context: microservices/comments-svc
           - image: mailer-svc
             context: microservices/mailer-svc
+          - image: search-svc
+            context: microservices/search-svc
           - image: web-app
             context: web-app
     env:

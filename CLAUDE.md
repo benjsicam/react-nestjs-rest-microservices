@@ -1,6 +1,6 @@
 # NestJS REST microservices blog
 
-NestJS 11 on Fastify (api-gateway) and NestJS gRPC microservices (users, posts, comments, mailer), Prisma and PostgreSQL behind PgBouncer, Redis, a React web app. The API is REST (OpenAPI).
+NestJS 11 on Fastify (api-gateway) and NestJS gRPC microservices (users, posts, comments, search, mailer), Prisma and PostgreSQL behind PgBouncer, Redis, OpenSearch, a React web app. The API is REST (OpenAPI).
 
 This repository is one of four implementations of the same blog, with `react-nestjs-graphql-microservices`, `react-golang-rest-microservices` and `react-golang-graphql-microservices`. They keep the same behaviour,
 limits and conventions, listed below. When you change one of them here, make the same change in the other three, or say why not.
@@ -8,7 +8,8 @@ limits and conventions, listed below. When you change one of them here, make the
 ## Layout
 
 - `api-gateway/src`: the REST gateway: controllers per resource, auth, `http/errors.ts` (error codes and messages), `commons/limits.constants.ts` (input limits), `comments/comment-visibility.ts`, `logging/`, `tracing/`
-- `microservices/*-svc`: the gRPC services; each has its Prisma schema and migrations in `prisma/`
+- `microservices/*-svc`: the gRPC services; each database-backed one has its Prisma schema and migrations in `prisma/`, and serves its search feed from `src/search/`
+- `microservices/search-svc`: the OpenSearch index (`src/search/index.json`, aliases), the indexer that follows the other services' search feeds, and the queries; `api-gateway/src/search` answers `GET /search`
 - `_proto`: the shared .proto files: edit them here, then `make copy-protos` copies them into every package's `src/_proto`, and `make proto-docs` regenerates `docs/proto/docs.md`
 - `web-app`: React app; `src/app/limits.constants.ts` mirrors the gateway's limits
 
@@ -16,11 +17,11 @@ limits and conventions, listed below. When you change one of them here, make the
 
 - `make install`, `make build`, `make lint`: every package
 - `npm test`, `npm run test:coverage`, `npm run typecheck`: in a package; the gateway's `app.e2e.spec.ts` runs every route against a fake backend
-- `npm run test:integration`: in `microservices/comments-svc`: against a real PostgreSQL and Redis
+- `npm run test:integration`: in `microservices/comments-svc`, `posts-svc` and `users-svc`: against a real PostgreSQL and Redis; in `microservices/search-svc`: against a real OpenSearch (`TEST_OPENSEARCH_URL=http://localhost:9200`)
 - `make openapi`: after changing a route: rewrites `api-gateway/openapi.json` and the web app's API types (CI fails when they are stale)
 - `make docker-start`: the whole stack in Docker Compose
 
-CI runs lint, type check, unit tests with coverage thresholds, `npm audit --omit=dev --audit-level=high`, the integration tests against PostgreSQL, the web app's API types being current, and a Compose smoke test. Dependabot opens weekly grouped updates for every ecosystem.
+CI runs lint, type check, unit tests with coverage thresholds, `npm audit --omit=dev --audit-level=high`, the integration tests against PostgreSQL and OpenSearch, the web app's API types being current, and a Compose smoke test (search included). Dependabot opens weekly grouped updates for every ecosystem.
 
 ## Shared rules
 
@@ -37,6 +38,7 @@ The gateway refuses a longer value with `BAD_USER_INPUT`, and the web app's form
 | post title | 1 to 200 characters |
 | post body | at most 20000 characters |
 | comment | 1 to 2000 characters |
+| search query | 1 to 200 characters |
 
 ### Drafts and their comments
 
@@ -55,6 +57,23 @@ The gateway refuses a longer value with `BAD_USER_INPUT`, and the web app's form
 - Deleting an account deletes the comments on the user's posts, the user's comments, the user's posts, then the user;
   then it clears the auth cookies and revokes every session.
 - A cascade step that fails after the main delete is logged with the ids, not returned to the client.
+
+### Search
+
+- One search operation (`GET /search` in the REST APIs, the `search` query in the GraphQL ones) over posts, comments and
+  users, answered by search-svc from OpenSearch: an index versioned by its mapping (`blog-search-v<n>`) behind a read
+  alias and a write alias, filled again and swapped in at once when the mapping changes.
+- Users are found by name only: emails are never indexed.
+- Every document carries `draft` and `owner` (a post: unpublished, its author; a comment: its post's `postDraft` and
+  `postAuthor`), and a search matches drafts only for their owner. The gateway checks each record it returns again.
+- users-svc, posts-svc and comments-svc record every change to a searchable field in a `search_outbox` table, from a
+  trigger, in the change's own transaction, and serve it as a feed (`SearchFeedService`). search-svc indexes each change
+  with its sequence as an external version and acknowledges only what it indexed, so no change is lost or applied out of
+  order.
+- Searches are rate limited per client address (120 a minute). While OpenSearch is down only search fails
+  (`SERVICE_UNAVAILABLE`), and the gateway's readiness leaves search-svc out.
+- Each OpenSearch request is a client span named after its operation and index, never with the query's text; the feeds'
+  polls are not traced.
 
 ### Errors
 
