@@ -46,6 +46,14 @@ describe('PrismaService', () => {
   it('defaults the schema to public', () => {
     process.env.DATABASE_URL = 'postgresql://postgres:postgres@localhost:5432/postgres'
 
-    expect(typeof new PrismaService().isHealthy).toBe('function')
+    expect(new PrismaService().schema).toBe('public')
+  })
+
+  it('names the schema of a table in raw SQL, quoted', () => {
+    expect(service.qualified('search_outbox')).toBe('"custom"."search_outbox"')
+
+    process.env.DATABASE_URL = 'postgresql://postgres:postgres@localhost:5432/postgres?schema=a%22b'
+
+    expect(new PrismaService().qualified('comments')).toBe('"a""b"."comments"')
   })
 })

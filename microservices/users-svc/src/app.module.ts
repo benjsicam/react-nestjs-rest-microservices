@@ -6,10 +6,11 @@ import { HealthModule } from './health/health.module'
 import { LoggingModule } from './logging/logging.module'
 import { PrismaModule } from './prisma/prisma.module'
 import { UsersModule } from './users/users.module'
+import { SearchFeedModule } from './search/search-feed.module'
 import { shutdownTracing } from './tracing/tracing'
 
 @Module({
-  imports: [ConfigModule.forRoot(), LoggingModule, PrismaModule, CacheModule, HealthModule, UsersModule]
+  imports: [ConfigModule.forRoot(), LoggingModule, PrismaModule, CacheModule, HealthModule, UsersModule, SearchFeedModule]
 })
 export class AppModule implements OnApplicationShutdown {
   /**

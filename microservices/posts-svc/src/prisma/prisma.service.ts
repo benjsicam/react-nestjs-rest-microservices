@@ -6,6 +6,9 @@ import { databaseUrl } from './database-url'
 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
+  /** The schema of the service's tables, which every query names (see below). */
+  readonly schema: string
+
   constructor() {
     const url = new URL(databaseUrl())
     const schema = url.searchParams.get('schema') || 'public'
@@ -18,6 +21,14 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     url.searchParams.delete('pgbouncer')
 
     super({ adapter: new PrismaPg({ connectionString: url.toString() }, { schema }) })
+    this.schema = schema
+  }
+
+  /** A table of the service's schema, quoted for raw SQL, which must name the schema as Prisma's own queries do. */
+  qualified(table: string): string {
+    const quote = (name: string) => `"${name.replaceAll('"', '""')}"`
+
+    return `${quote(this.schema)}.${quote(table)}`
   }
 
   async onModuleInit(): Promise<void> {

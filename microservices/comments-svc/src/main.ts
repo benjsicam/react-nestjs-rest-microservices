@@ -11,14 +11,15 @@ import { AppModule } from './app.module'
 import { exitOnFatal, handleProcessErrors } from './logging/process-handlers'
 import { COMMENT_PACKAGE } from './comments/comments.constants'
 import { HEALTH_PACKAGE } from './health/health.controller'
+import { SEARCH_PACKAGE } from './search/search-feed'
 
 async function main() {
   const app = await NestFactory.createMicroservice<MicroserviceOptions>(AppModule, {
     transport: Transport.GRPC,
     options: {
       url: `${process.env.GRPC_HOST}:${process.env.GRPC_PORT}`,
-      package: [COMMENT_PACKAGE, HEALTH_PACKAGE],
-      protoPath: [join(__dirname, './_proto/comment.proto'), join(__dirname, './_proto/health.proto')],
+      package: [COMMENT_PACKAGE, SEARCH_PACKAGE, HEALTH_PACKAGE],
+      protoPath: [join(__dirname, './_proto/comment.proto'), join(__dirname, './_proto/search.proto'), join(__dirname, './_proto/health.proto')],
       loader: {
         keepCase: true,
         enums: String,

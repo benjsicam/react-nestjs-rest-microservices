@@ -96,12 +96,16 @@ export const configuredSampler = (env: Env): Sampler => {
  */
 export const HEALTH_SPAN_PREFIX = 'grpc.grpc.health.v1.Health/'
 
+/** The name of the spans of the search feed's reads, which search-svc makes every second whatever users do. */
+export const FEED_POLL_SPAN = 'grpc.search.SearchFeedService/listChanges'
+
 const isSpanContextSampled = ({ traceFlags }: SpanContext): boolean => (traceFlags & TraceFlags.SAMPLED) === TraceFlags.SAMPLED
 
 /**
- * Drops the traces that the probes start, and leaves every other decision to the sampler it wraps. A health check the
- * gateway's readiness probe makes is not traced there, so it comes without a parent and is dropped here too. Everything
- * the check does (a database query) is dropped with it, whatever sampler this one wraps: a span whose parent was started
+ * Drops the traces that the probes start, and those of search-svc's reads of the search feed, whose spans would drown
+ * the traces that matter; it leaves every other decision to the sampler it wraps. A health check the gateway's
+ * readiness probe makes is not traced there, so it comes without a parent and is dropped here too. Everything the
+ * check does (a database query) is dropped with it, whatever sampler this one wraps: a span whose parent was started
  * in this process and not sampled is not sampled either, as a parent-based sampler would decide.
  */
 export class ProbeFilterSampler implements Sampler {
@@ -109,7 +113,7 @@ export class ProbeFilterSampler implements Sampler {
 
   shouldSample(context: Context, traceId: string, spanName: string, spanKind: SpanKind, attributes: Attributes, links: Link[]): SamplingResult {
     const parent = trace.getSpanContext(context)
-    if (parent ? !parent.isRemote && !isSpanContextSampled(parent) : spanName.startsWith(HEALTH_SPAN_PREFIX)) return { decision: SamplingDecision.NOT_RECORD }
+    if (parent ? !parent.isRemote && !isSpanContextSampled(parent) : spanName.startsWith(HEALTH_SPAN_PREFIX) || spanName === FEED_POLL_SPAN) return { decision: SamplingDecision.NOT_RECORD }
 
     return this.sampler.shouldSample(context, traceId, spanName, spanKind, attributes, links)
   }
