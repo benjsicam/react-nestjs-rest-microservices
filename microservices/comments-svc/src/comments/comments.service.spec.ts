@@ -156,6 +156,16 @@ describe('CommentsService', () => {
       expect(cache.write).toHaveBeenCalledWith('comment', [record.id], expect.any(Function))
     })
 
+    it("changes the text only: never the comment's post or author, nor its post's visibility, which is setPostVisibility's", async () => {
+      const record = makeRecord()
+      delegate.findUnique.mockResolvedValue({ id: record.id })
+      delegate.update.mockResolvedValue(record)
+
+      await service.update(record.id, { text: 'Edited', author: 'someone', post: 'another', postDraft: false, postAuthor: 'someone' })
+
+      expect(delegate.update).toHaveBeenCalledWith({ where: { id: record.id }, data: { text: 'Edited', version: { increment: 1 } } })
+    })
+
     it('throws NOT_FOUND when the record does not exist', async () => {
       delegate.findUnique.mockResolvedValue(null)
 

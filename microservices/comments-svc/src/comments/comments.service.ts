@@ -14,7 +14,13 @@ import { serialize } from '../commons/serialize'
 
 import { CommentDto } from './comment.dto'
 
-const WRITABLE_FIELDS = ['text', 'author', 'post', 'postDraft', 'postAuthor'] as const
+const CREATE_FIELDS = ['text', 'author', 'post', 'postDraft', 'postAuthor'] as const
+
+/**
+ * What an update changes: the text, as its author edits it. A comment stays on its post and with its author, and its
+ * post's visibility is setPostVisibility's to change, for every comment of the post at once.
+ */
+const UPDATE_FIELDS = ['text'] as const
 
 const ENTITY = 'comment'
 
@@ -24,7 +30,7 @@ export const DELETE_BATCH_SIZE = 1000
 /** How many records setPostVisibility looks up, uncaches and updates at a time. */
 export const VISIBILITY_BATCH_SIZE = 500
 
-const pickWritable = (data: CommentDto): Record<string, any> => Object.fromEntries(WRITABLE_FIELDS.filter((field) => data[field] !== undefined).map((field) => [field, data[field]]))
+const pick = (data: CommentDto, fields: readonly (keyof CommentDto)[]): Record<string, any> => Object.fromEntries(fields.filter((field) => data[field] !== undefined).map((field) => [field, data[field]]))
 
 @Injectable()
 export class CommentsService implements ICommentsService {
@@ -63,7 +69,7 @@ export class CommentsService implements ICommentsService {
   }
 
   async create(comment: CommentDto): Promise<CommentDto> {
-    return serialize(await this.prisma.comment.create({ data: pickWritable(comment) as Prisma.CommentCreateInput }))
+    return serialize(await this.prisma.comment.create({ data: pick(comment, CREATE_FIELDS) as Prisma.CommentCreateInput }))
   }
 
   async update(id: string, comment: CommentDto): Promise<CommentDto> {
@@ -75,7 +81,7 @@ export class CommentsService implements ICommentsService {
       await this.cache.write(ENTITY, [id], () =>
         this.prisma.comment.update({
           where: { id },
-          data: { ...pickWritable(comment), version: { increment: 1 } }
+          data: { ...pick(comment, UPDATE_FIELDS), version: { increment: 1 } }
         })
       )
     )
