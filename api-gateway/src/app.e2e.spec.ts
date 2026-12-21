@@ -1659,7 +1659,11 @@ describe('API gateway (end to end)', () => {
       const found = [hit('RECORD_TYPE_POST', draft), hit('RECORD_TYPE_COMMENT', onDraft), hit('RECORD_TYPE_POST', published)]
 
       answer(found)
-      expect((await call('get', '/search', { query: { q: 'zebra' } })).body.data.map(({ post, comment }) => (post ?? comment).id)).toEqual([published])
+      const visitor = (await call('get', '/search', { query: { q: 'zebra' } })).body
+
+      expect(visitor.data.map(({ post, comment }) => (post ?? comment).id)).toEqual([published])
+      // What is left out is not counted either
+      expect(visitor.totalCount).toBe(1)
 
       const { cookie, user } = await signupAndLogin('someone@example.com')
 
@@ -1688,6 +1692,7 @@ describe('API gateway (end to end)', () => {
 
       expect(status).toBe(200)
       expect(body.data.map(({ post }) => post.id)).toEqual([published])
+      expect(body.totalCount).toBe(1)
     })
 
     it.each([

@@ -116,16 +116,20 @@ export class SearchController implements OnModuleInit {
     })
 
     const { hits } = payload
+    const data = await this.results(hits, viewer)
 
     return {
-      data: await this.results(hits, viewer),
+      data,
+      // The cursors are those of the hits searched, shown or not, so that the next page starts after them
       pageInfo: {
         startCursor: hits[0]?.cursor ?? '',
         endCursor: hits[hits.length - 1]?.cursor ?? '',
         hasNextPage: payload.hasNextPage === true,
         hasPreviousPage: Boolean(params.after)
       },
-      totalCount: Number(payload.totalCount ?? 0)
+      // The hits left out are not counted either, so that a search whose records fit on one page counts what it shows,
+      // and a record the viewer may not see adds nothing to the count
+      totalCount: Math.max(0, Number(payload.totalCount ?? 0) - (hits.length - data.length))
     }
   }
 
