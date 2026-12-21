@@ -88,7 +88,7 @@ export class SearchController implements OnModuleInit {
       'The most relevant first (or the newest), with the text around each match. Users are found by name. Drafts, and the comments on them, are found by their author only. Changes are found within a few seconds.'
   })
   @ApiOkResponse({ type: SearchPage })
-  @ApiErrors(400, 401, 429, 503)
+  @ApiErrors(400, 429, 503)
   async search(@Req() req: FastifyRequest, @CurrentUser() viewer: User | undefined, @Query() params: SearchParams): Promise<SearchPage> {
     await this.rateLimiter.consume(['searchPerIp', req.ip])
 
