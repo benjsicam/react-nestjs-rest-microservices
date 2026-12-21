@@ -171,6 +171,9 @@ export class FakeService {
   setPostVisibility(visibility: { post: string; draft: boolean; author: string }): Observable<{ count: number }> {
     this.record('setPostVisibility', [visibility])
 
+    // As the comments service, which refuses a post or author left empty
+    if (!visibility.post || !visibility.author) return throwError(() => grpcError(3, 'Invalid data.'))
+
     const comments = this.rows.filter((row) => row.post === visibility.post)
 
     comments.forEach((row) => Object.assign(row, { postDraft: visibility.draft, postAuthor: visibility.author }))

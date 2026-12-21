@@ -173,6 +173,16 @@ export class CommentVisibilityBackfill implements OnModuleInit, OnApplicationBoo
 
       const visibility = { draft: !post.published, author: post.author }
 
+      if (!visibility.author) {
+        // A post without an author (the column allows it, though the gateway never writes one) leaves no one to record,
+        // and the comments service refuses an empty author: its comments stay as they are, shown to everyone
+        if (visibility.draft) this.logger.warn({ post: id }, 'A draft without an author: its older comments are left as they are')
+
+        this.unsure.delete(id)
+
+        return
+      }
+
       if (written?.draft === visibility.draft && written.author === visibility.author) {
         this.unsure.delete(id)
 

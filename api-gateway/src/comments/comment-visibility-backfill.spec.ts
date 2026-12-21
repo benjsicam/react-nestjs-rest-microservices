@@ -145,6 +145,20 @@ describe('CommentVisibilityBackfill', () => {
     expect(log.warn).toHaveBeenCalledWith({ err: expect.objectContaining({ code: 3 }), post: 'p1' }, 'Failed to bring the comments of a post in line with it; trying again later')
   })
 
+  it('leaves the comments of a post without an author as they are', async () => {
+    const { posts, comments, log, backfill } = setup()
+
+    posts.rows.push({ id: 'draft' }, { id: 'published', published: true })
+    comments.rows.push({ id: 'c1', post: 'draft', postAuthor: null }, { id: 'c2', post: 'published', postAuthor: null })
+
+    await expect(backfill.run()).resolves.toBe(2)
+    expect(comments.rows).toEqual([
+      { id: 'c1', post: 'draft', postAuthor: null },
+      { id: 'c2', post: 'published', postAuthor: null }
+    ])
+    expect(log.warn).toHaveBeenCalledExactlyOnceWith({ post: 'draft' }, 'A draft without an author: its older comments are left as they are')
+  })
+
   it('stops at once while a service is down', async () => {
     const { posts, comments, backfill } = setup()
 
