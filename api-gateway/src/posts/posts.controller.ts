@@ -78,7 +78,7 @@ export class PostsController implements OnModuleInit {
   })
   @ApiPostsQuery()
   @ApiOkResponse({ type: PostsPage })
-  @ApiErrors(400, 401)
+  @ApiErrors(400)
   async getPosts(@CurrentUser() viewer: User | undefined, @Query() query: PostsQuery): Promise<PostsPage> {
     return this.findPosts(query, visibleTo(viewer))
   }
@@ -89,7 +89,7 @@ export class PostsController implements OnModuleInit {
   @ApiOperation({ summary: 'Count posts', description: 'Counts the published posts, and the drafts of the signed-in user.' })
   @ApiJsonQuery('where', PostWhereInput, WHERE_DESCRIPTION)
   @ApiOkResponse({ type: CountResponse })
-  @ApiErrors(400, 401)
+  @ApiErrors(400)
   async getPostCount(@CurrentUser() viewer: User | undefined, @Query() { q, where }: PostCountQuery): Promise<CountResponse> {
     return lastValueFrom(this.postsService.count({ where: this.queryUtils.where(visibleTo(viewer), this.queryUtils.search('title', q), this.queryUtils.renameWhere(where, POST_FIELD_NAMES)) }))
   }
@@ -124,7 +124,7 @@ export class PostsController implements OnModuleInit {
   @ApiOptionallySignedIn()
   @ApiOperation({ summary: 'Get a post', description: 'A draft only for its author: anyone else gets 404.' })
   @ApiOkResponse({ type: Post })
-  @ApiErrors(400, 401, 404)
+  @ApiErrors(400, 404)
   async getPost(@CurrentUser() viewer: User | undefined, @Param('id', ParseUUIDPipe) id: string, @Query() { expand }: PostExpandQuery): Promise<Post> {
     const record = await lastValueFrom(this.postsService.findUnique({ id }))
 

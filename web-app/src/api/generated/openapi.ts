@@ -1651,7 +1651,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Not signed in, or the session has ended (UNAUTHENTICATED) */
+            /** @description An access token cookie that is invalid or has expired: refresh the session, or send none to read as a visitor (UNAUTHENTICATED) */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1755,7 +1755,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Not signed in, or the session has ended (UNAUTHENTICATED) */
+            /** @description An access token cookie that is invalid or has expired: refresh the session, or send none to read as a visitor (UNAUTHENTICATED) */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1847,7 +1847,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Not signed in, or the session has ended (UNAUTHENTICATED) */
+            /** @description An access token cookie that is invalid or has expired: refresh the session, or send none to read as a visitor (UNAUTHENTICATED) */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2175,7 +2175,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Not signed in, or the session has ended (UNAUTHENTICATED) */
+            /** @description An access token cookie that is invalid or has expired: refresh the session, or send none to read as a visitor (UNAUTHENTICATED) */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2279,7 +2279,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Not signed in, or the session has ended (UNAUTHENTICATED) */
+            /** @description An access token cookie that is invalid or has expired: refresh the session, or send none to read as a visitor (UNAUTHENTICATED) */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2330,7 +2330,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Not signed in, or the session has ended (UNAUTHENTICATED) */
+            /** @description An access token cookie that is invalid or has expired: refresh the session, or send none to read as a visitor (UNAUTHENTICATED) */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2532,7 +2532,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Not signed in, or the session has ended (UNAUTHENTICATED) */
+            /** @description An access token cookie that is invalid or has expired: refresh the session, or send none to read as a visitor (UNAUTHENTICATED) */
             401: {
                 headers: {
                     [name: string]: unknown;

@@ -20,8 +20,17 @@ export const ApiErrors = (...statuses: (keyof typeof DESCRIPTIONS)[]): MethodDec
 /** An endpoint for signed-in users: it needs the access token cookie, and answers 401 without it. */
 export const ApiSignedIn = (): MethodDecorator & ClassDecorator => applyDecorators(ApiCookieAuth(ACCESS_TOKEN_COOKIE))
 
-/** An endpoint open to anyone, which shows the signed-in user more: the access token cookie is optional. */
-export const ApiOptionallySignedIn = (): MethodDecorator => applyDecorators(ApiSecurity({}), ApiCookieAuth(ACCESS_TOKEN_COOKIE))
+/**
+ * An endpoint open to anyone, which shows the signed-in user more: the access token cookie is optional. A request
+ * without it is a visitor's; one whose access token is invalid or has expired is answered 401 (see
+ * OptionalJwtAuthGuard), so that the client refreshes its session rather than seeing less than it should.
+ */
+export const ApiOptionallySignedIn = (): MethodDecorator =>
+  applyDecorators(
+    ApiSecurity({}),
+    ApiCookieAuth(ACCESS_TOKEN_COOKIE),
+    ApiResponse({ status: 401, description: 'An access token cookie that is invalid or has expired: refresh the session, or send none to read as a visitor (UNAUTHENTICATED)', type: ErrorResponse })
+  )
 
 /** An endpoint that needs the refresh token cookie. */
 export const ApiRefreshToken = (): MethodDecorator => applyDecorators(ApiCookieAuth(REFRESH_TOKEN_COOKIE))

@@ -77,7 +77,7 @@ export class CommentsController implements OnModuleInit {
   @ApiOperation({ summary: 'List comments', description: "A page of comments, searched by text with q. The comments on a draft only for the draft's author." })
   @ApiCommentsQuery()
   @ApiOkResponse({ type: CommentsPage })
-  @ApiErrors(400, 401)
+  @ApiErrors(400)
   async getComments(@CurrentUser() viewer: User | undefined, @Query() query: CommentsQuery): Promise<CommentsPage> {
     return this.findComments(query, viewer)
   }
@@ -88,7 +88,7 @@ export class CommentsController implements OnModuleInit {
   @ApiOperation({ summary: 'Count comments', description: "Counts the comments on a draft only for the draft's author." })
   @ApiJsonQuery('where', CommentWhereInput, WHERE_DESCRIPTION)
   @ApiOkResponse({ type: CountResponse })
-  @ApiErrors(400, 401)
+  @ApiErrors(400)
   async getCommentCount(@CurrentUser() viewer: User | undefined, @Query() { q, where }: CommentCountQuery): Promise<CountResponse> {
     return lastValueFrom(
       this.commentsService.count({ where: this.queryUtils.where(commentsVisibleTo(viewer), this.queryUtils.search('text', q), this.queryUtils.renameWhere(where, COMMENT_FIELD_NAMES)) })
@@ -100,7 +100,7 @@ export class CommentsController implements OnModuleInit {
   @ApiOptionallySignedIn()
   @ApiOperation({ summary: 'Get a comment', description: "A comment on a draft only for the draft's author: anyone else gets 404." })
   @ApiOkResponse({ type: Comment })
-  @ApiErrors(400, 401, 404)
+  @ApiErrors(400, 404)
   async getComment(@CurrentUser() viewer: User | undefined, @Param('id', ParseUUIDPipe) id: string, @Query() { expand }: CommentExpandQuery): Promise<Comment> {
     const record = await lastValueFrom(this.commentsService.findUnique({ id }))
 
@@ -118,7 +118,7 @@ export class CommentsController implements OnModuleInit {
   @ApiOperation({ summary: "List a post's comments", description: "The comments on a draft only for the draft's author." })
   @ApiCommentsQuery()
   @ApiOkResponse({ type: CommentsPage })
-  @ApiErrors(400, 401)
+  @ApiErrors(400)
   async getPostComments(@CurrentUser() viewer: User | undefined, @Param('id', ParseUUIDPipe) id: string, @Query() query: CommentsQuery): Promise<CommentsPage> {
     return this.findComments(query, viewer, { post: id })
   }
