@@ -127,6 +127,68 @@ describe('CommentVisibilityBackfill', () => {
     expect(posts.calls.map(({ args: [{ id }] }) => id)).toEqual(['p1', 'p1'])
   })
 
+  it('leaves a post that fails for the next attempt, and brings the others in line', async () => {
+    const { posts, comments, log, backfill } = setup()
+
+    posts.rows.push({ id: 'p1', author: 'alice', published: true }, { id: 'p2', author: 'bob', published: true })
+    comments.rows.push({ id: 'c1', post: 'p1', postAuthor: null }, { id: 'c2', post: 'p2', postAuthor: null })
+
+    const setPostVisibility = comments.setPostVisibility.bind(comments)
+
+    vi.spyOn(comments, 'setPostVisibility').mockImplementation((args) => (args.post === 'p1' ? throwError(() => Object.assign(new Error('3 INVALID_ARGUMENT'), { code: 3 })) : setPostVisibility(args)))
+
+    await expect(backfill.run()).rejects.toThrow('Posts left to bring their comments in line with: 1')
+    expect(comments.rows).toEqual([
+      { id: 'c1', post: 'p1', postAuthor: null },
+      { id: 'c2', post: 'p2', postDraft: false, postAuthor: 'bob' }
+    ])
+    expect(log.warn).toHaveBeenCalledWith({ err: expect.objectContaining({ code: 3 }), post: 'p1' }, 'Failed to bring the comments of a post in line with it; trying again later')
+  })
+
+  it('stops at once while a service is down', async () => {
+    const { posts, comments, backfill } = setup()
+
+    comments.rows.push({ id: 'c1', post: 'p1', postAuthor: null }, { id: 'c2', post: 'p2', postAuthor: null })
+
+    const findUnique = vi.spyOn(posts, 'findUnique').mockReturnValue(throwError(() => Object.assign(new Error('14 UNAVAILABLE'), { code: 14 })))
+
+    await expect(backfill.run()).rejects.toMatchObject({ code: 14 })
+    expect(findUnique).toHaveBeenCalledTimes(1)
+  })
+
+  // When the post cannot be read back after a write, the write may have undone a publish or unpublish that ran
+  // meanwhile, and the comments no longer lack their post author: the next attempt must read that post back all the same.
+  it('reads back at the next attempt a post that it could not read back after writing', async () => {
+    vi.useFakeTimers()
+
+    const { posts, comments, backfill } = setup()
+
+    posts.rows.push({ id: 'p1', author: 'alice', published: true })
+    comments.rows.push({ id: 'c1', post: 'p1', postAuthor: null })
+
+    const findUnique = posts.findUnique.bind(posts)
+    const read = vi
+      .spyOn(posts, 'findUnique')
+      .mockImplementationOnce((args) => {
+        const before = findUnique(args)
+
+        // An unpublish that runs meanwhile: it changes the post, then hides its comments
+        posts.rows[0].published = false
+        Object.assign(comments.rows[0], { postDraft: true, postAuthor: 'alice' })
+
+        return before
+      })
+      // The read after the backfill's write, which shows them again, fails
+      .mockReturnValueOnce(throwError(() => Object.assign(new Error('14 UNAVAILABLE'), { code: 14 })))
+
+    await backfill.attempt()
+    await vi.advanceTimersByTimeAsync(BACKFILL_RETRY_MS)
+
+    expect(comments.rows[0]).toMatchObject({ postDraft: true, postAuthor: 'alice' })
+    // Read, the read back that failed, then read, write and read back
+    expect(read).toHaveBeenCalledTimes(4)
+  })
+
   it('tries again later when a service fails, until the gateway stops', async () => {
     vi.useFakeTimers()
 

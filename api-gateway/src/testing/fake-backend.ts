@@ -15,6 +15,20 @@ type Row = Record<string, any>
 /** An error as @grpc/grpc-js gives it to the gateway: the status code, and the service's message in `details` */
 const grpcError = (code: number, details: string): Error => Object.assign(new Error(`${code} ${details}`), { code, details })
 
+/**
+ * Orders two values, alike for sorting and for `gt`: numbers by value, anything else as text, and a missing value after
+ * any other, as PostgreSQL's NULLS LAST (first in a descending order).
+ */
+const compare = (a: unknown, b: unknown): number => {
+  if (a === b) return 0
+
+  if (a === undefined || a === null) return 1
+
+  if (b === undefined || b === null) return -1
+
+  return typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b))
+}
+
 const fieldMatches = (value: unknown, filter: unknown): boolean => {
   // proto3 leaves out a false bool, which the services then read as false
   if (filter === false) return value === false || value === undefined
@@ -28,7 +42,7 @@ const fieldMatches = (value: unknown, filter: unknown): boolean => {
 
   if (contains !== undefined) return normalize(value).includes(normalize(contains))
 
-  if (gt !== undefined) return value !== undefined && value !== null && String(value) > String(gt)
+  if (gt !== undefined) return value !== undefined && value !== null && compare(value, gt) > 0
 
   return value === equals
 }
@@ -54,7 +68,7 @@ const sorted = (rows: Row[], orderBy?: string): Row[] => {
   const [[field, direction]] = Object.entries(first)
   const sign = direction === 'desc' ? -1 : 1
 
-  return [...rows].sort((a, b) => sign * String(a[field]).localeCompare(String(b[field])))
+  return [...rows].sort((a, b) => sign * compare(a[field], b[field]))
 }
 
 export class FakeService {

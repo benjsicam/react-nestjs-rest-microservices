@@ -1,3 +1,4 @@
+import { status } from '@grpc/grpc-js'
 import { Inject, Injectable, OnApplicationBootstrap, OnApplicationShutdown, OnModuleInit } from '@nestjs/common'
 import { ClientGrpcProxy } from '@nestjs/microservices'
 import { PinoLogger } from 'nestjs-pino'
@@ -14,6 +15,9 @@ export const BACKFILL_PAGE_SIZE = 100
 
 /** How long to wait before trying again when a service does not answer, as while the stack starts. */
 export const BACKFILL_RETRY_MS = 30_000
+
+/** The answers of a service that is down or does not answer in time: every other post would fail the same way. */
+const OUTAGE = new Set<number>([status.UNAVAILABLE, status.DEADLINE_EXCEEDED])
 
 /**
  * Brings the comments written before comments carried their post's visibility (the migration post_visibility of
@@ -35,6 +39,13 @@ export class CommentVisibilityBackfill implements OnModuleInit, OnApplicationBoo
 
   /** The posts brought in line by every attempt: those of an attempt that failed are done, and not looked at again. */
   private readonly done = new Set<string>()
+
+  /**
+   * The posts whose comments it wrote, or tried to, without reading the post back after: the write may be undoing a
+   * publish or unpublish, and their comments no longer lack their post author, so that the next attempt would not find
+   * them by that.
+   */
+  private readonly unsure = new Set<string>()
 
   constructor(
     @Inject(COMMENTS_SERVICE_CLIENT)
@@ -66,7 +77,7 @@ export class CommentVisibilityBackfill implements OnModuleInit, OnApplicationBoo
   /** Runs, and again later if a service fails, until it is done or the gateway stops. */
   async attempt(): Promise<void> {
     try {
-      await this.run(this.done)
+      await this.run()
 
       if (this.done.size > 0 && !this.stopped) this.logger.info({ posts: this.done.size }, 'Brought older comments in line with their posts')
     } catch (error) {
@@ -79,12 +90,36 @@ export class CommentVisibilityBackfill implements OnModuleInit, OnApplicationBoo
   }
 
   /**
-   * Brings every comment without a postAuthor in line with its post, until the gateway stops; how many posts it took.
+   * One attempt, until the gateway stops: the posts it left unsure, then every comment without its post author; how
+   * many posts every attempt took. A post that fails is left for the next attempt, so that one whose comments cannot
+   * be written does not hold up the others; while a service is down, it stops at once, as every other post would fail
+   * the same way.
+   *
    * It goes through those comments by id, each page after the last id of the one before: a cursor would not do, as the
    * comments of a page leave the filter once they are brought in line (a cursor whose record is gone gives an empty
    * page), and reading the first page again would never get past comments that stay without their post author.
    */
-  async run(done = new Set<string>()): Promise<number> {
+  async run(): Promise<number> {
+    let failed = 0
+
+    const bring = async (post: string): Promise<void> => {
+      try {
+        await this.bringInLine(post)
+        this.done.add(post)
+      } catch (error) {
+        if (this.stopped || OUTAGE.has((error as { code?: number }).code ?? -1)) throw error
+
+        this.logger.warn({ err: error, post }, 'Failed to bring the comments of a post in line with it; trying again later')
+        failed++
+      }
+    }
+
+    for (const post of [...this.unsure]) {
+      if (this.stopped) return this.done.size
+
+      await bring(post)
+    }
+
     let last: string | undefined
 
     while (!this.stopped) {
@@ -98,8 +133,7 @@ export class CommentVisibilityBackfill implements OnModuleInit, OnApplicationBoo
       for (const post of posts) {
         if (this.stopped) break
 
-        await this.bringInLine(post)
-        done.add(post)
+        await bring(post)
       }
 
       if (edges.length < BACKFILL_PAGE_SIZE) break
@@ -107,7 +141,9 @@ export class CommentVisibilityBackfill implements OnModuleInit, OnApplicationBoo
       last = edges[edges.length - 1].node.id
     }
 
-    return done.size
+    if (failed > 0) throw new Error(`Posts left to bring their comments in line with: ${failed}`)
+
+    return this.done.size
   }
 
   /**
@@ -115,7 +151,7 @@ export class CommentVisibilityBackfill implements OnModuleInit, OnApplicationBoo
    * reads the post again after each write, and writes again until what it wrote is what the post still is: a publish
    * or unpublish between its read and its write would otherwise be undone by the write, the comments of a draft shown
    * to everyone. Each one writes the comments' visibility after changing the post, so that a write of the backfill that
-   * comes later reads the post as it is.
+   * comes later reads the post as it is. Until that read, the post is unsure.
    */
   private async bringInLine(id: string): Promise<void> {
     let written: { draft: boolean; author: string } | undefined
@@ -130,14 +166,20 @@ export class CommentVisibilityBackfill implements OnModuleInit, OnApplicationBoo
 
         // Left by a post deleted before deleting a post took its comments with it
         await lastValueFrom(this.commentsService.deleteMany({ where: JSON.stringify({ post: id }) }))
+        this.unsure.delete(id)
 
         return
       }
 
       const visibility = { draft: !post.published, author: post.author }
 
-      if (written?.draft === visibility.draft && written.author === visibility.author) return
+      if (written?.draft === visibility.draft && written.author === visibility.author) {
+        this.unsure.delete(id)
 
+        return
+      }
+
+      this.unsure.add(id)
       await lastValueFrom(this.commentsService.setPostVisibility({ post: id, ...visibility }))
       written = visibility
     }

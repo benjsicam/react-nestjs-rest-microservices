@@ -105,7 +105,11 @@ describe('CommentsService (PostgreSQL, Redis)', () => {
 
   it("finds the comments without a post author in pages by id, each after the last id of the one before, as the gateway's backfill does", async () => {
     const ids = (page) => page.edges.map(({ node }) => node.id)
-    const all = (await prisma.comment.findMany({ orderBy: { id: 'asc' } })).map(({ id }) => id)
+
+    // A comment since comments carry their post's visibility, which the pages leave out
+    await prisma.comment.create({ data: { text: 'sixth', author, post: randomUUID(), postDraft: false, postAuthor: author } })
+
+    const all = (await prisma.comment.findMany({ where: { postAuthor: null }, orderBy: { id: 'asc' } })).map(({ id }) => id)
 
     const first = await service.findMany({ where: { postAuthor: null }, orderBy: [{ id: 'asc' }], take: 3 })
     expect(ids(first)).toEqual(all.slice(0, 3))
