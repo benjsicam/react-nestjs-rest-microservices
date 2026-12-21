@@ -4,7 +4,7 @@ import { ClientGrpcProxy } from '@nestjs/microservices'
 import { of } from 'rxjs'
 
 import { currentRequestId, requestContext } from '../logging/request-context'
-import { findByIds, MAX_IDS_PER_CALL, RecordExpander } from './record-expander'
+import { findByIds, findExisting, MAX_IDS_PER_CALL, RecordExpander } from './record-expander'
 import { PostExpand } from '../posts/post.inputs'
 import { CommentExpand } from '../comments/comment.inputs'
 
@@ -50,6 +50,12 @@ describe('RecordExpander', () => {
 
     it('fails with NOT_FOUND when a record does not exist', async () => {
       await expect(findByIds(posts, ['a', 'missing'])).rejects.toMatchObject({ message: 'Record not found.', code: 'NOT_FOUND' })
+    })
+
+    it('leaves out the records that do not exist, with findExisting', async () => {
+      const found = await findExisting(posts, ['a', 'missing'])
+
+      expect([...found.keys()]).toEqual(['a'])
     })
 
     it(`looks up at most ${MAX_IDS_PER_CALL} ids per call`, async () => {

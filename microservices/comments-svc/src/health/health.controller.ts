@@ -4,6 +4,7 @@ import { from, Observable } from 'rxjs'
 
 import { PrismaService } from '../prisma/prisma.service'
 import { COMMENT_PACKAGE, COMMENTS_SERVICE } from '../comments/comments.constants'
+import { SEARCH_FEED_SERVICE, SEARCH_PACKAGE } from '../search/search-feed'
 
 /** The proto package of the standard gRPC health service, the service, and its methods. */
 export const HEALTH_PACKAGE = 'grpc.health.v1'
@@ -34,7 +35,7 @@ export interface IHealthCheckResponse {
 export class HealthController {
   static readonly LIVENESS = 'liveness'
 
-  static readonly SERVICES = ['', `${COMMENT_PACKAGE}.${COMMENTS_SERVICE}`]
+  static readonly SERVICES = ['', `${COMMENT_PACKAGE}.${COMMENTS_SERVICE}`, `${SEARCH_PACKAGE}.${SEARCH_FEED_SERVICE}`]
 
   constructor(private readonly prisma: PrismaService) {}
 

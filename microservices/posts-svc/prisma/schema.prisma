@@ -34,3 +34,14 @@ model Post {
   @@index([author])
   @@map("posts")
 }
+
+/// The changes to posts that the search index has yet to take, which a trigger queues (see the migration
+/// search_outbox) and search-svc reads and acknowledges (see src/search).
+model SearchOutbox {
+  seq       BigInt   @id @default(autoincrement())
+  /// Ref: Post. The post that changed.
+  record    String   @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("search_outbox")
+}

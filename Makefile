@@ -14,6 +14,7 @@ SERVICE_PACKAGES := \
 	microservices/comments-svc \
 	microservices/mailer-svc \
 	microservices/posts-svc \
+	microservices/search-svc \
 	microservices/users-svc
 
 PACKAGES := $(SERVICE_PACKAGES) web-app

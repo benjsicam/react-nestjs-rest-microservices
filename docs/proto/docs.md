@@ -42,6 +42,27 @@
   
     - [PostsService](#post-PostsService)
   
+- [search.proto](#search-proto)
+    - [AckChangesInput](#search-AckChangesInput)
+    - [AckChangesPayload](#search-AckChangesPayload)
+    - [Highlight](#search-Highlight)
+    - [HighlightPart](#search-HighlightPart)
+    - [ListChangesInput](#search-ListChangesInput)
+    - [ListChangesPayload](#search-ListChangesPayload)
+    - [QueueReindexInput](#search-QueueReindexInput)
+    - [QueueReindexPayload](#search-QueueReindexPayload)
+    - [SearchChange](#search-SearchChange)
+    - [SearchDocument](#search-SearchDocument)
+    - [SearchHit](#search-SearchHit)
+    - [SearchInput](#search-SearchInput)
+    - [SearchPayload](#search-SearchPayload)
+  
+    - [RecordType](#search-RecordType)
+    - [SearchSort](#search-SearchSort)
+  
+    - [SearchFeedService](#search-SearchFeedService)
+    - [SearchService](#search-SearchService)
+  
 - [user.proto](#user-proto)
     - [CreateUserInput](#user-CreateUserInput)
     - [FindUsersPayload](#user-FindUsersPayload)
@@ -523,6 +544,285 @@ Prisma query arguments.
 | create | [CreatePostInput](#post-CreatePostInput) | [Post](#post-Post) |  |
 | update | [UpdatePostInput](#post-UpdatePostInput) | [Post](#post-Post) |  |
 | deleteMany | [.commons.Query](#commons-Query) | [.commons.Count](#commons-Count) |  |
+
+ 
+
+
+
+<a name="search-proto"></a>
+<p align="right"><a href="#top">Top</a></p>
+
+## search.proto
+
+
+
+<a name="search-AckChangesInput"></a>
+
+### AckChangesInput
+
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| sequences | [int64](#int64) | repeated | The sequences of the changes indexed, at most 1000 |
+
+
+
+
+
+
+<a name="search-AckChangesPayload"></a>
+
+### AckChangesPayload
+
+
+
+
+
+
+
+<a name="search-Highlight"></a>
+
+### Highlight
+A field of a result, around the parts that match the query.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| field | [string](#string) |  | title, name, body or text |
+| parts | [HighlightPart](#search-HighlightPart) | repeated |  |
+
+
+
+
+
+
+<a name="search-HighlightPart"></a>
+
+### HighlightPart
+A part of a highlighted field: the text between two matches, or a match.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| text | [string](#string) |  |  |
+| match | [bool](#bool) |  |  |
+
+
+
+
+
+
+<a name="search-ListChangesInput"></a>
+
+### ListChangesInput
+
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| pageSize | [int32](#int32) |  | 1 to 1000; 100 when 0 |
+
+
+
+
+
+
+<a name="search-ListChangesPayload"></a>
+
+### ListChangesPayload
+
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| changes | [SearchChange](#search-SearchChange) | repeated |  |
+
+
+
+
+
+
+<a name="search-QueueReindexInput"></a>
+
+### QueueReindexInput
+
+
+
+
+
+
+
+<a name="search-QueueReindexPayload"></a>
+
+### QueueReindexPayload
+
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| lastSequence | [int64](#int64) |  | The sequence of the last change queued, 0 when there are no records |
+
+
+
+
+
+
+<a name="search-SearchChange"></a>
+
+### SearchChange
+A change to a record that the search index has yet to take.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| sequence | [int64](#int64) |  | The change&#39;s place in the feed: changes are numbered in the order they were queued |
+| id | [string](#string) |  | The id of the record that changed |
+| document | [SearchDocument](#search-SearchDocument) |  | The record as it is now; absent when it no longer exists |
+
+
+
+
+
+
+<a name="search-SearchDocument"></a>
+
+### SearchDocument
+A record as the search index keeps it: what can be searched, and who may find it. A user is found by name only:
+never by email.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| type | [RecordType](#search-RecordType) |  |  |
+| id | [string](#string) |  |  |
+| author | [string](#string) |  | Who wrote it (posts and comments) |
+| post | [string](#string) |  | The post a comment is on |
+| createdAt | [string](#string) |  | ISO 8601, in UTC |
+| draft | [bool](#bool) |  | A draft (an unpublished post, or a comment on one) is found by its owner only |
+| owner | [string](#string) |  | Who may find it while it is a draft: a post&#39;s author, or the author of a comment&#39;s post |
+| title | [string](#string) |  |  |
+| body | [string](#string) |  |  |
+| text | [string](#string) |  | A comment&#39;s text |
+| name | [string](#string) |  | A user&#39;s name |
+
+
+
+
+
+
+<a name="search-SearchHit"></a>
+
+### SearchHit
+
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| type | [RecordType](#search-RecordType) |  |  |
+| id | [string](#string) |  |  |
+| score | [float](#float) |  | How well the record matches the query, whatever the sort: higher is better |
+| highlights | [Highlight](#search-Highlight) | repeated |  |
+| cursor | [string](#string) |  | The after of the results that follow this one |
+
+
+
+
+
+
+<a name="search-SearchInput"></a>
+
+### SearchInput
+
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| query | [string](#string) |  | 1 to 200 characters: words, &#34;a phrase&#34;, -word, either | or, prefix* |
+| types | [RecordType](#search-RecordType) | repeated | The types to find; every type when empty |
+| author | [string](#string) |  | Only what this user wrote |
+| from | [string](#string) |  | Only what was created from this time (ISO 8601) on |
+| to | [string](#string) |  | Only what was created before this time (ISO 8601) |
+| sort | [SearchSort](#search-SearchSort) |  |  |
+| first | [int32](#int32) |  | 1 to 50; 20 when 0 |
+| after | [string](#string) |  | The cursor of the last result already read |
+| viewer | [string](#string) |  | The user searching, who finds their own drafts and the comments on them; &#34;&#34; when signed out |
+
+
+
+
+
+
+<a name="search-SearchPayload"></a>
+
+### SearchPayload
+
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| hits | [SearchHit](#search-SearchHit) | repeated |  |
+| totalCount | [int64](#int64) |  | How many records the search finds, on every page |
+| hasNextPage | [bool](#bool) |  |  |
+
+
+
+
+
+ 
+
+
+<a name="search-RecordType"></a>
+
+### RecordType
+The kinds of records the search index holds.
+
+| Name | Number | Description |
+| ---- | ------ | ----------- |
+| RECORD_TYPE_UNSPECIFIED | 0 |  |
+| RECORD_TYPE_POST | 1 |  |
+| RECORD_TYPE_COMMENT | 2 |  |
+| RECORD_TYPE_USER | 3 |  |
+
+
+
+<a name="search-SearchSort"></a>
+
+### SearchSort
+The orders of search results.
+
+| Name | Number | Description |
+| ---- | ------ | ----------- |
+| SEARCH_SORT_RELEVANCE | 0 | Best match first, then newest first |
+| SEARCH_SORT_NEWEST | 1 |  |
+
+
+ 
+
+ 
+
+
+<a name="search-SearchFeedService"></a>
+
+### SearchFeedService
+The changes to a service&#39;s searchable records, which users-svc, posts-svc and comments-svc queue in their own
+database, in the transaction of each change, for search-svc to index.
+
+| Method Name | Request Type | Response Type | Description |
+| ----------- | ------------ | ------------- | ------------|
+| listChanges | [ListChangesInput](#search-ListChangesInput) | [ListChangesPayload](#search-ListChangesPayload) | The oldest changes not yet acknowledged, each with its record as it is now. |
+| ackChanges | [AckChangesInput](#search-AckChangesInput) | [AckChangesPayload](#search-AckChangesPayload) | Takes indexed changes off the feed, by sequence. |
+| queueReindex | [QueueReindexInput](#search-QueueReindexInput) | [QueueReindexPayload](#search-QueueReindexPayload) | Queues a change for every record, to fill a new index. |
+
+
+<a name="search-SearchService"></a>
+
+### SearchService
+Searches the posts, comments and users (by name) that the viewer may see.
+
+| Method Name | Request Type | Response Type | Description |
+| ----------- | ------------ | ------------- | ------------|
+| search | [SearchInput](#search-SearchInput) | [SearchPayload](#search-SearchPayload) |  |
 
  
 

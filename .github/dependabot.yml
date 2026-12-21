@@ -8,6 +8,7 @@ updates:
       - "/microservices/comments-svc"
       - "/microservices/mailer-svc"
       - "/microservices/posts-svc"
+      - "/microservices/search-svc"
       - "/microservices/users-svc"
       - "/web-app"
     schedule:
@@ -22,6 +23,7 @@ updates:
       - "/microservices/comments-svc"
       - "/microservices/mailer-svc"
       - "/microservices/posts-svc"
+      - "/microservices/search-svc"
       - "/microservices/users-svc"
       - "/web-app"
     schedule:

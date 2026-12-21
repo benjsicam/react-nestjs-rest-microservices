@@ -6,7 +6,8 @@ A full-stack blogging app in one [monorepo](https://monorepo.tools/): a [React](
 
 - **Web app**: a React single-page app built with [Vite](https://vite.dev/): sign up, log in, reset a forgotten password, manage the account, and write, edit and comment on posts, with new posts and comments appearing live.
 - **REST API gateway**: code first on [Fastify](https://fastify.dev/): the controllers and DTOs are the single source of the request validation and the [OpenAPI](https://www.openapis.org/) document (Swagger UI included), with live updates over server-sent events, embedding of related records with one lookup per page, Prisma-style filtering and sorting, and cursor pagination.
-- **gRPC microservices**: users, posts, comments and mail, each a NestJS app with its own PostgreSQL database and [Protocol Buffers](https://protobuf.dev/) contracts.
+- **Search**: one `GET /search` over posts, comments and authors (by name, never by email) with [OpenSearch](https://opensearch.org/): ranked by relevance or date, typo tolerant, with `"exact phrases"`, `-exclusions` and alternatives, highlighted matches, filters by type, author and date, and cursor pages. Drafts and their comments are found by their author only. The index follows every change through a transactional outbox, so a write is never lost on its way to it.
+- **gRPC microservices**: users, posts, comments, search and mail, each a NestJS app with its own data store (PostgreSQL, or OpenSearch for search) and [Protocol Buffers](https://protobuf.dev/) contracts.
 - **Security**: HTTP-only cookie auth with rotating refresh tokens, CSRF and CORS protection, Redis-backed rate limits, request validation and limits, and error masking.
 - **Operations**: distributed tracing with [OpenTelemetry](https://opentelemetry.io/) across the gateway and every service (viewed in [Jaeger](https://www.jaegertracing.io/)), structured JSON logs with request and trace ids, gRPC and HTTP health checks, PgBouncer connection pooling and a Redis read cache.
 - **Delivery**: [Vitest](https://vitest.dev/) suites with a coverage gate, [GitHub Actions](https://github.com/features/actions) CI, Docker Compose for local runs, and [Kustomize](https://kustomize.io/) manifests deployed to dev, staging and prod.
@@ -18,7 +19,7 @@ A full-stack blogging app in one [monorepo](https://monorepo.tools/): a [React](
 | Web app | React, Vite, [TanStack Query](https://tanstack.com/query), [React Router](https://reactrouter.com/), [openapi-typescript](https://openapi-ts.dev/) and [openapi-fetch](https://openapi-ts.dev/openapi-fetch/), nginx |
 | API gateway | NestJS on Fastify, [`@nestjs/swagger`](https://docs.nestjs.com/openapi/introduction), [class-validator](https://github.com/typestack/class-validator), server-sent events, Passport + JWT |
 | Microservices | NestJS, gRPC, Protocol Buffers, [Prisma ORM](https://www.prisma.io/orm), [Pug](https://pugjs.org) (mail templates) |
-| Data | [PostgreSQL](https://www.postgresql.org/), [PgBouncer](https://www.pgbouncer.org/), [Redis](https://redis.io/) |
+| Data | [PostgreSQL](https://www.postgresql.org/), [PgBouncer](https://www.pgbouncer.org/), [Redis](https://redis.io/), [OpenSearch](https://opensearch.org/) 3 (over its REST API) |
 | Observability | [OpenTelemetry](https://opentelemetry.io/) (Node SDK, OTLP, the Collector), [Jaeger](https://www.jaegertracing.io/), pino |
 | Tooling | TypeScript, [SWC](https://swc.rs/), ESLint, Vitest, GNU Make |
 | Delivery | Docker, Docker Compose, [Mailpit](https://mailpit.axllent.org), GitHub Actions, GitHub Container Registry, Kubernetes with Kustomize |
@@ -90,6 +91,7 @@ The root `Makefile` holds the project-wide tasks. Run `make help` to list them. 
 │   ├── users-svc/           # Users and authentication data (PostgreSQL + Prisma)
 │   ├── posts-svc/           # Posts (PostgreSQL + Prisma)
 │   ├── comments-svc/        # Comments (PostgreSQL + Prisma)
+│   ├── search-svc/          # Keeps the OpenSearch index current and answers searches
 │   └── mailer-svc/          # Renders and sends account emails over SMTP
 ├── web-app/                 # React + Vite single-page app, served by nginx
 ├── k8s/                     # Kustomize base and dev, staging and prod overlays
@@ -153,6 +155,7 @@ A record names its relations by id (`authorId`, `postId`); `expand` embeds them 
 | Users (signed-in users only) | `GET /users`, `/users/count`, `/users/{id}`, `/users/{id}/posts`, `/users/{id}/comments` |
 | Posts | `GET` and `POST /posts`, `GET /posts/count`, `GET`, `PATCH` and `DELETE /posts/{id}`, `GET /posts/{id}/comments` |
 | Comments | `GET` and `POST /comments`, `GET /comments/count`, `GET`, `PATCH` and `DELETE /comments/{id}` |
+| Search | `GET /search` (see [Search](#search)) |
 | Event streams | `GET /posts/events` (`post-added`), `GET /posts/{id}/comments/events` (`comment-added`) |
 | Health | `GET /healthz`, `GET /readyz` |
 
@@ -205,7 +208,7 @@ The gateway authenticates with HTTP-only cookies, so it guards against other sit
 - **Refresh tokens**: each login starts a session in Redis that holds its one valid refresh token. Refreshing replaces the token, so each works once; a token used a second time (a copy, possibly stolen) revokes its session. Logging out revokes the session, so the refresh cookie stops working even if it was copied. Logging out does not revoke the access token, which stays valid until it expires (30 minutes).
 - **Forgotten password**: `POST /auth/forgot-password` emails a link to reset the password, and always answers 202, before the account is even looked up, so that neither the answer nor its timing tells whether an email has an account. The link carries a 256-bit random token that Redis keeps only as a SHA-256 hash; it works once, for 30 minutes, and a newer link, a password change or an email change revokes it. `POST /auth/reset-password` sets the new password with the token and revokes every session and access token of the account, and clears its failed-login count. The link leads to `PASSWORD_RESET_URL`, the web app's page that reads the `token` query parameter and calls `/auth/reset-password`.
 - **Email or password change**: revokes every session and every access token of the account at once, on every device, through a per-account token version in Redis that each token carries (`ver` claim) and that every authenticated request checks. The session that made the change gets new cookies and stays signed in.
-- **Rate limits** (in Redis, so shared by every gateway replica): login 50 attempts per client address, and failed logins only: 10 per account and address, and 100 per account from every address, per 15 minutes (so that someone else's wrong passwords lock an account's owner out only after the higher limit, and resetting the password clears it), signup 10 per address per hour, refresh 120 per address per 15 minutes, `PUT /me/email` and `PUT /me/password` together 10 per account per 15 minutes (both check the current password), forgot-password 10 per address and 3 per account (email as typed) per hour, so that no inbox gets flooded, and reset-password 20 per address per 15 minutes. The per-account count is for the email as typed, existing or not, so the limit does not reveal which accounts exist, and a successful login clears it. A password reset link that fails before the password is saved (a service down) works again until its original deadline, unless it was revoked meanwhile. Each login attempt reserves a failure against both account limits at once (all or nothing) before its password is checked, so parallel attempts cannot slip past a limit; a login that works clears the counts, and one a service error ends gives its reservation back. Over a limit, the API answers HTTP 429 with `Retry-After` and the code `TOO_MANY_REQUESTS`. Behind a proxy, set `TRUST_PROXY` (a hop count such as `1`, or the proxies' addresses or CIDRs) so that the client's address is taken from `X-Forwarded-For`; otherwise every client shares the proxy's address. Limits are in `api-gateway/src/auth/rate-limiter.ts`.
+- **Rate limits** (in Redis, so shared by every gateway replica): login 50 attempts per client address, and failed logins only: 10 per account and address, and 100 per account from every address, per 15 minutes (so that someone else's wrong passwords lock an account's owner out only after the higher limit, and resetting the password clears it), signup 10 per address per hour, refresh 120 per address per 15 minutes, `PUT /me/email` and `PUT /me/password` together 10 per account per 15 minutes (both check the current password), forgot-password 10 per address and 3 per account (email as typed) per hour, so that no inbox gets flooded, reset-password 20 per address per 15 minutes, and search 120 per address per minute. The per-account count is for the email as typed, existing or not, so the limit does not reveal which accounts exist, and a successful login clears it. A password reset link that fails before the password is saved (a service down) works again until its original deadline, unless it was revoked meanwhile. Each login attempt reserves a failure against both account limits at once (all or nothing) before its password is checked, so parallel attempts cannot slip past a limit; a login that works clears the counts, and one a service error ends gives its reservation back. Over a limit, the API answers HTTP 429 with `Retry-After` and the code `TOO_MANY_REQUESTS`. Behind a proxy, set `TRUST_PROXY` (a hop count such as `1`, or the proxies' addresses or CIDRs) so that the client's address is taken from `X-Forwarded-For`; otherwise every client shares the proxy's address. Limits are in `api-gateway/src/auth/rate-limiter.ts`.
 - **Limits**: request bodies up to 1 MiB; pages of 1 to 100 records (25 by default); `where` and `orderBy` nested at most 10 levels; bodies and query strings hold only what their DTOs declare.
 - **Errors**: every error is answered with the same JSON body, the `Error` schema of the OpenAPI document: `{ "statusCode", "code", "message", "requestId"? }`. Errors the client caused (invalid input, 401/403/404, conflicts, rate limits) show their own message (validation errors one per invalid field); anything else is answered 500 with `Unexpected error.` and the request's id, and logged in full (see [Logging and errors](#logging-and-errors)).
 - **Production** (`NODE_ENV=production`): no Swagger UI and no OpenAPI document served.
@@ -213,7 +216,7 @@ The gateway authenticates with HTTP-only cookies, so it guards against other sit
 
 ### Microservice Layer
 
-The microservices in `microservices/` are NestJS apps that serve [gRPC](https://grpc.io/) through [NestJS microservices](https://docs.nestjs.com/microservices/grpc). [Protocol Buffers](https://protobuf.dev/) are the data interchange format between the client (the API gateway) and the servers (the microservices). `users-svc`, `posts-svc` and `comments-svc` each own one part of the data model and its database; `mailer-svc` sends email.
+The microservices in `microservices/` are NestJS apps that serve [gRPC](https://grpc.io/) through [NestJS microservices](https://docs.nestjs.com/microservices/grpc). [Protocol Buffers](https://protobuf.dev/) are the data interchange format between the client (the API gateway) and the servers (the microservices). `users-svc`, `posts-svc` and `comments-svc` each own one part of the data model and its database; `search-svc` owns the search index; `mailer-svc` sends email.
 
 #### Mail
 
@@ -228,6 +231,26 @@ The gateway emails users about what happens to their account, through `mailer-sv
 | `PATCH /me` | `profile-updated` (the fields that changed) | the account |
 
 Emails never hold up or fail the user's action: the gateway sends them after answering, and an email that cannot be sent (the mailer or the SMTP server is down, slow or refuses it) is logged with its template and the reason, never with the address or the data. `mailer-svc` sends only its known templates, to a single address, with the fields each template declares (anything else is dropped), and escapes what users typed. SMTP is configured with `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` (`true` for TLS from the start, usually port 465; otherwise STARTTLS, port 587), `SMTP_USER` and `SMTP_PASS` (leave unset for a server that needs no login) and `MAIL_FROM`. Docker Compose runs [Mailpit](https://mailpit.axllent.org), which catches every email: read them on [http://localhost:8025](http://localhost:8025).
+
+#### Search
+
+`GET /search?q=...` searches posts, comments and users with [OpenSearch](https://opensearch.org/), through `search-svc`:
+
+| Parameter | Meaning | Default |
+| --- | --- | --- |
+| `q` | What to look for, 1 to 200 characters: words (each must match, misspellings forgiven, the last one as a prefix while typing), `"exact phrases"`, `-excluded` words, `this \| that` for either, and `prefix*` | required |
+| `type` | `post`, `comment` or `user`, repeated or comma separated | all three |
+| `author` | Only what this user wrote (a user id) | anyone |
+| `from`, `to` | Only what was created from this time, and before that one (ISO 8601) | any time |
+| `sort` | `relevance`, or `newest` first | `relevance` |
+| `first`, `after` | Page size (1 to 50) and the cursor of the last result already read | 20 |
+
+Each result has its `type`, its `score`, a `cursor`, its `highlights` (the matching parts of the title, body, text or name, as a list of parts with `match` set on the matches, so a client never has to render HTML) and the record itself as `post`, `comment` or `user`, with the author embedded; the page has `totalCount` and `pageInfo`. Users are found by name only: emails are never indexed. Over 120 searches per minute from one client address, the API answers 429; while OpenSearch is unreachable, 503 `SERVICE_UNAVAILABLE`, and every other route keeps working.
+
+- **Visibility.** Every indexed record carries whether it is a draft and who may see it: a post its author, a comment the author of its post. Searches match drafts only for that user, and the gateway checks again each record it returns, as it does for every read.
+- **Never losing a change.** users-svc, posts-svc and comments-svc record each change to a searchable field in a `search_outbox` table, from a database trigger, in the transaction of the change itself. Each serves its outbox as a change feed (`SearchFeedService`); search-svc reads the feeds every second (`SEARCH_POLL_INTERVAL_MS`), with each changed record as it is in the database, indexes it with its change number as an external version (so an older change never overwrites a newer one, and indexing twice is harmless), and only then acknowledges the changes, which deletes them. A change made while search-svc or OpenSearch is down waits in the outbox. Every replica of search-svc can follow the feeds at once.
+- **Reindexing.** The index is versioned (`blog-search-v1`), behind a read alias (`blog-search`) and a write alias. When search-svc starts with a mapping version the cluster does not have yet, it creates the new index, points the write alias at it, has every service queue all its records again, and swaps the read alias over in one step once they are indexed, so searches use the old index until the new one is full. The same happens when the index is missing, such as on a new cluster. A version is marked filled (in its mapping's `_meta`) only once every record is in, so a fill cut short, by a service that was down or a restart, starts over at the next start.
+- **Configuration.** `OPENSEARCH_URL` (`http://localhost:9200`), `OPENSEARCH_USERNAME`, `OPENSEARCH_PASSWORD`, `SEARCH_INDEX` (`blog-search`), and `USERS_SVC_URL`, `POSTS_SVC_URL` and `COMMENTS_SVC_URL` for the feeds. The gateway reaches search-svc at `SEARCH_SVC_URL`.
 
 ### Persistence Layer
 
@@ -286,7 +309,7 @@ Every service logs with [pino](https://getpino.io/) (through [`nestjs-pino`](htt
 
 - **Request ids**: the gateway takes the id from an `X-Request-Id` header (from a proxy in front of it, or the client) when it is usable (up to 128 letters, digits and `._:-`), or makes one, and answers it in the `X-Request-Id` response header. It sends it to the microservices in the `x-request-id` gRPC metadata of every call, so every log line of a request, in every service, carries the same `requestId`. An event stream keeps the id of the request that opened it.
 - **Gateway**: one line per HTTP request once it is answered (method, path without the query string, client address, user agent, status, duration), at `warn` for 4xx and `error` for 5xx; the health probes are not logged. Failed logins (with a hash of the email, never the email), exceeded rate limits (`rateLimit`, `limit`, `windowMs`), reused refresh tokens and failed readiness checks are logged as warnings.
-- **Microservices**: one line per gRPC call (method, status, duration), at `debug` for health checks. Requests and responses are never logged, since they hold personal data.
+- **Microservices**: one line per gRPC call (method, status, duration), at `debug` for health checks and the reads of the search change feeds, which search-svc makes every second. Requests and responses are never logged, since they hold personal data.
 - **Redaction**: passwords, tokens, cookies and authorization headers are replaced with `[Redacted]` wherever they appear in a logged object.
 - **Errors**: the microservices answer every error with a gRPC status: query mistakes are `INVALID_ARGUMENT`, and Prisma errors get their own (a missing record `NOT_FOUND`, a duplicate `ALREADY_EXISTS`, a missing related record `FAILED_PRECONDITION`, a write conflict `ABORTED`, an unreachable or overloaded database `UNAVAILABLE`); anything else is `INTERNAL`. Their messages are the services' own, never Prisma's or the database's. The caller's mistakes are logged as warnings, anything else as errors with the stack. The gateway shows the client errors to the client (`BAD_USER_INPUT`, `NOT_FOUND`, `FORBIDDEN`, `CONFLICT`) and masks anything else (see [Security](#security)), logging the original error with its stack and the request's path. A microservice that is down or times out is never mistaken for a wrong password or an invalid token.
 - **Crashes**: an unhandled promise rejection, an uncaught exception or a failure to start is logged at `fatal`, and the process exits with status 1 for Docker or Kubernetes to restart it. On `SIGTERM` the services close their servers and connections before exiting.
@@ -304,7 +327,7 @@ mailer-svc ──────────────┘      memory limits
 ```
 
 - **Start-up**: each service's `main.ts` imports `tracing/instrument.ts` before anything else, which starts the SDK (`tracing/tracing.ts`) before Nest, gRPC, Prisma, pg, ioredis and pino are loaded, so that the instrumentations can patch them. The modules it imports must never load those libraries.
-- **What is traced**: the gateway's HTTP requests, named after their route (`GET /posts/:id`), its Redis commands (by command name only: their arguments hold tokens and emails), and the live events it publishes and delivers (`send post-added` and `process post-added`, in the trace of the request that published them); gRPC calls on both sides; in users-svc, posts-svc and comments-svc, the Prisma operation (`User.create`), its SQL (without parameters) and the read cache's Redis commands; in mailer-svc, the SMTP send (with the template's name, never the address). Unexpected errors are recorded on the span, with the exception. The probes (`/healthz`, `/readyz`, the gRPC health service) are not traced.
+- **What is traced**: the gateway's HTTP requests, named after their route (`GET /posts/:id`), its Redis commands (by command name only: their arguments hold tokens and emails), and the live events it publishes and delivers (`send post-added` and `process post-added`, in the trace of the request that published them); gRPC calls on both sides; in users-svc, posts-svc and comments-svc, the Prisma operation (`User.create`), its SQL (without parameters) and the read cache's Redis commands; in mailer-svc, the SMTP send (with the template's name, never the address); in search-svc, one client span per OpenSearch request (`search blog-search`, `bulk blog-search-write`; `db.system.name` `opensearch`, never the query's text or the documents), `index <type>` around each batch of changes it indexes, and `prepare <index>` when it starts. The reads of the search change feeds, every second and mostly empty, are not traced. Unexpected errors are recorded on the span, with the exception. The probes (`/healthz`, `/readyz`, the gRPC health service) are not traced.
 - **Propagation**: [W3C Trace Context](https://www.w3.org/TR/trace-context/) and baggage, in the HTTP headers that reach the gateway and in the metadata of every gRPC call.
 - **Logs and traces**: every log line written in a span carries its `trace_id`, `span_id` and `trace_flags`, and every span of a request carries its `app.request.id` (the `requestId` of its logs and its `X-Request-Id`), so you can go from a log line to its trace and back.
 - **Resource**: `service.name`, `service.namespace`, `service.version` (the commit the image was built from), `deployment.environment.name`, the host, process and container, and in Kubernetes the pod, namespace and node.
@@ -336,7 +359,7 @@ Every microservice implements the standard [gRPC health checking protocol](https
 
 Docker Compose checks them with [grpc_health_probe](https://github.com/grpc-ecosystem/grpc-health-probe), and the Kubernetes manifests use native gRPC probes (`liveness` for the liveness probe, the default for readiness).
 
-The API gateway serves `GET /healthz` (liveness) and `GET /readyz`, which returns 200 only when every microservice reports `SERVING` and 503 with each service's status otherwise.
+The API gateway serves `GET /healthz` (liveness) and `GET /readyz`, which returns 200 only when every microservice reports `SERVING` and 503 with each service's status otherwise. search-svc is ready when OpenSearch answers, and the gateway's readiness leaves it out: while search is down, only `GET /search` fails.
 
 ## Testing
 
@@ -353,9 +376,11 @@ npm run prisma:migrate
 npm run test:integration
 ```
 
+They also check that each trigger queues a change in `search_outbox` for every write to a searchable field, and that the search feeds serve and acknowledge those changes. search-svc's integration suite runs against a real OpenSearch (`TEST_OPENSEARCH_URL`, such as `http://localhost:9200`): relevance, typos, phrases, highlights, filters, paging, drafts, deletes, and the swap to a new index version.
+
 The web app's suite renders the whole app in [jsdom](https://github.com/jsdom/jsdom) with [Testing Library](https://testing-library.com/), answering its API requests with fakes named by the operationIds of the gateway's OpenAPI document (a request to a route the document does not have fails the test) and publishing stream events in memory, and covers every page and flow: signup, login, logout, session expiry and refresh, password reset, the account forms, the feed, search, paging, live posts and comments, and writing, editing and deleting posts and comments.
 
-The gateway's suite starts the whole REST application in-process with in-memory fakes of the microservices and Redis ([`ioredis-mock`](https://github.com/stipsan/ioredis-mock), which runs the Lua scripts), sends its requests over HTTP with [Supertest](https://github.com/forwardemail/supertest) (event streams with `fetch`), and covers every endpoint, validation, auth cookies, refresh token rotation and revocation, revocation on email and password change, password resets, the emails of each action, rate limits, CSRF prevention, CORS, limits, error masking, embedding (one lookup per relation per page), event streams and the health endpoints. It also checks that the committed OpenAPI document matches the code and is served with Swagger UI, and the gateway's behaviour with `NODE_ENV=production`.
+The gateway's suite starts the whole REST application in-process with in-memory fakes of the microservices and Redis ([`ioredis-mock`](https://github.com/stipsan/ioredis-mock), which runs the Lua scripts), sends its requests over HTTP with [Supertest](https://github.com/forwardemail/supertest) (event streams with `fetch`), and covers every endpoint, validation, auth cookies, refresh token rotation and revocation, revocation on email and password change, password resets, the emails of each action, rate limits, CSRF prevention, CORS, limits, error masking, embedding (one lookup per relation per page), search (the records found checked again, drafts, deletes, search down), event streams and the health endpoints. It also checks that the committed OpenAPI document matches the code and is served with Swagger UI, and the gateway's behaviour with `NODE_ENV=production`.
 
 [GitHub Actions](.github/workflows/ci.yml) runs lint, build, unit tests with the coverage gate and the integration suites for every package, checks that the gateway's OpenAPI document and the web app's API types generated from it are current, then builds the Docker Compose stack and waits for every health check to pass. [Another workflow](.github/workflows/k8s.yml) builds every Kustomize overlay and validates it with kubeconform. All CI/CD runs on GitHub Actions.
 
@@ -367,7 +392,7 @@ Everything runs in containers. Each package has a Dockerfile, and the Docker Com
 
 The [Deploy workflow](.github/workflows/deploy.yml) starts when CI passes on `main` (or by hand from the Actions tab, for the tip of `main`):
 
-1. It builds the six images and pushes them to GitHub Container Registry as `ghcr.io/benjsicam/react-nestjs-rest-microservices/<service>`, tagged with the full commit SHA and `latest`, with signed build provenance (`gh attestation verify oci://<image>:<sha> -R benjsicam/react-nestjs-rest-microservices`).
+1. It builds the seven images and pushes them to GitHub Container Registry as `ghcr.io/benjsicam/react-nestjs-rest-microservices/<service>`, tagged with the full commit SHA and `latest`, with signed build provenance (`gh attestation verify oci://<image>:<sha> -R benjsicam/react-nestjs-rest-microservices`).
 2. It deploys to the `dev`, then `staging`, then `prod` [GitHub Environment](https://docs.github.com/actions/deployment/targeting-different-environments/using-environments-for-deployment): for each it [writes the secret files, pins every image to the commit and applies the Kustomize overlay](.github/workflows/deploy-environment.yml) (namespaces `dev`, `stg` and `prod`), then waits for every Deployment to roll out.
 
 One-time setup in the repository's **Settings**:
@@ -383,9 +408,10 @@ One-time setup in the repository's **Settings**:
   | `ENTITY_CACHE_ENV` | The contents of `secrets/entity-cache.env` (the read cache's own Redis) |
   | `JWT_ENV` | The contents of `secrets/jwt.env` |
   | `SMTP_ENV` | The contents of `secrets/smtp.env` |
+  | `OPENSEARCH_ENV` | The contents of `secrets/opensearch.env` (search-svc's OpenSearch cluster) |
 
   An optional `APP_URL` environment variable is shown as the deployment's link.
-- **Packages**: GitHub Container Registry packages start private. Either make the six packages public, or give each namespace an image pull secret for `ghcr.io` (a token with `read:packages`) and reference it from the service accounts.
+- **Packages**: GitHub Container Registry packages start private. Either make the seven packages public, or give each namespace an image pull secret for `ghcr.io` (a token with `read:packages`) and reference it from the service accounts.
 
 ## License
 

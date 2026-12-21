@@ -23,10 +23,10 @@ interface IFindManyService<T> {
 }
 
 /**
- * Looks up the records with these ids, each id once, with one findMany call (`id in [...]`) per MAX_IDS_PER_CALL ids.
- * Fails with NOT_FOUND, as findUnique would, if any of them does not exist.
+ * Looks up the records with these ids that exist, each id once, with one findMany call (`id in [...]`) per
+ * MAX_IDS_PER_CALL ids. An id whose record does not exist is left out of the map.
  */
-export const findByIds = async <T extends { id: string }>(service: IFindManyService<T>, ids: string[]): Promise<Map<string, T>> => {
+export const findExisting = async <T extends { id: string }>(service: IFindManyService<T>, ids: string[]): Promise<Map<string, T>> => {
   const unique = [...new Set(ids)]
   const found = new Map<string, T>()
 
@@ -37,7 +37,14 @@ export const findByIds = async <T extends { id: string }>(service: IFindManyServ
     edges.forEach(({ node }) => found.set(node.id, node))
   }
 
-  if (unique.some((id) => !found.has(id))) throw notFoundError()
+  return found
+}
+
+/** As findExisting, but fails with NOT_FOUND, as findUnique would, if any of the records does not exist. */
+export const findByIds = async <T extends { id: string }>(service: IFindManyService<T>, ids: string[]): Promise<Map<string, T>> => {
+  const found = await findExisting(service, ids)
+
+  if (ids.some((id) => !found.has(id))) throw notFoundError()
 
   return found
 }

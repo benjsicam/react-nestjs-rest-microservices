@@ -10,7 +10,8 @@ const DESCRIPTIONS: Record<number, string> = {
   403: "Another user's record, or a request that failed CSRF prevention (FORBIDDEN)",
   404: 'The record does not exist, or is not yours (NOT_FOUND)',
   409: 'A conflicting change (CONFLICT)',
-  429: 'Too many attempts: retry after the Retry-After header (TOO_MANY_REQUESTS)'
+  429: 'Too many attempts: retry after the Retry-After header (TOO_MANY_REQUESTS)',
+  503: 'A service the endpoint needs is down for a moment: retry later (SERVICE_UNAVAILABLE)'
 }
 
 /** Documents the error responses of an endpoint, besides 500 (see the document's defaults in openapi.ts). */

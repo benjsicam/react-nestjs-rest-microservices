@@ -7,9 +7,10 @@ import { describe, expect, it } from 'vitest'
 import { ROOT_CONTEXT, SpanKind, trace } from '@opentelemetry/api'
 import { AlwaysOffSampler, AlwaysOnSampler, TracerProvider, ParentBasedSampler, SamplingDecision, TraceIdRatioBasedSampler } from '@opentelemetry/sdk-trace'
 
-import { applyOtelDefaults, configuredSampler, HEALTH_SPAN_PREFIX, isTracingDisabled, packageVersion, ProbeFilterSampler, resourceAttributes, samplerRatio, SERVICE_NAMESPACE } from './tracing.options'
+import { applyOtelDefaults, configuredSampler, FEED_POLL_SPAN, HEALTH_SPAN_PREFIX, isTracingDisabled, packageVersion, ProbeFilterSampler, resourceAttributes, samplerRatio, SERVICE_NAMESPACE } from './tracing.options'
 import { SERVICE_NAME } from '../commons/service.constants'
 import { HEALTH_PACKAGE, HEALTH_SERVICE } from '../health/health.controller'
+import { SEARCH_FEED_METHODS, SEARCH_FEED_SERVICE, SEARCH_PACKAGE } from '../search/search-feed'
 
 describe('tracing options', () => {
   describe('applyOtelDefaults', () => {
@@ -114,6 +115,12 @@ describe('tracing options', () => {
 
     it("drops the health checks that start a trace (the probes')", () => {
       expect(decision()).toBe(SamplingDecision.NOT_RECORD)
+    })
+
+    it("drops search-svc's reads of the search feed, but not its acknowledgments", () => {
+      expect(FEED_POLL_SPAN).toBe(`grpc.${SEARCH_PACKAGE}.${SEARCH_FEED_SERVICE}/${SEARCH_FEED_METHODS.LIST_CHANGES}`)
+      expect(decision(ROOT_CONTEXT, FEED_POLL_SPAN)).toBe(SamplingDecision.NOT_RECORD)
+      expect(decision(ROOT_CONTEXT, `grpc.${SEARCH_PACKAGE}.${SEARCH_FEED_SERVICE}/${SEARCH_FEED_METHODS.ACK_CHANGES}`)).toBe(SamplingDecision.RECORD_AND_SAMPLED)
     })
 
     it('drops what a dropped health check does, though the wrapped sampler would record it', () => {

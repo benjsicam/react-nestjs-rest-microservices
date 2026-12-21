@@ -24,6 +24,7 @@ jobs:
           - microservices/comments-svc
           - microservices/mailer-svc
           - microservices/posts-svc
+          - microservices/search-svc
           - microservices/users-svc
     defaults:
       run:
@@ -118,6 +119,20 @@ jobs:
         if: hashFiles(format('{0}/prisma/schema.prisma', matrix.package)) != ''
         run: npm run test:integration
 
+      # search-svc against a real OpenSearch, started here rather than as a service of the job, so that the other
+      # packages do not wait for it
+      - name: Integration tests (OpenSearch)
+        if: matrix.package == 'microservices/search-svc'
+        timeout-minutes: 10
+        env:
+          TEST_OPENSEARCH_URL: http://localhost:9200
+        run: |
+          docker run --detach --name opensearch --publish 9200:9200 \
+            --env discovery.type=single-node --env DISABLE_SECURITY_PLUGIN=true --env DISABLE_INSTALL_DEMO_CONFIG=true \
+            --env OPENSEARCH_JAVA_OPTS='-Xms512m -Xmx512m' opensearchproject/opensearch:3.10.1
+          until curl --fail --silent "${TEST_OPENSEARCH_URL}/_cluster/health?wait_for_status=yellow&timeout=5s"; do sleep 5; done
+          npm run test:integration
+
       - name: Upload coverage report
         if: always()
         uses: actions/upload-artifact@v7
@@ -197,6 +212,17 @@ jobs:
             -H 'content-type: application/json' \
             -d '{"name":"CI","email":"ci@example.com","password":"ci-password-1"}' \
             | tee /dev/stderr | grep -q '"email":"ci@example.com"'
+
+      # The new user reaches the search index through users-svc's search feed within a few seconds
+      - name: Search smoke test
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --show-error 'http://localhost:3000/search?q=CI&type=user' | tee /dev/stderr | grep -q '"type":"user"'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
 
       # The web app's nginx serves its pages and forwards /api to the gateway, on one origin
       - name: Web app smoke test

@@ -37,3 +37,14 @@ model Comment {
   @@index([postAuthor])
   @@map("comments")
 }
+
+/// The changes to comments that the search index has yet to take, which a trigger queues (see the migration
+/// search_outbox) and search-svc reads and acknowledges (see src/search).
+model SearchOutbox {
+  seq       BigInt   @id @default(autoincrement())
+  /// Ref: Comment. The comment that changed.
+  record    String   @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("search_outbox")
+}

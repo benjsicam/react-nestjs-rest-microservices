@@ -8,6 +8,7 @@ import { catchError, Observable, tap, throwError } from 'rxjs'
 import { CLIENT_ERRORS, codeOf, toRpcError } from '../commons/rpc-errors'
 import { REQUEST_ID_KEY, requestContext, requestIdFrom } from './request-context'
 import { HealthController } from '../health/health.controller'
+import { SearchFeedController } from '../search/search-feed.controller'
 import { recordError, setRequestId } from '../tracing/tracing'
 
 /**
@@ -31,8 +32,8 @@ export class RpcLoggingInterceptor implements NestInterceptor {
     const start = performance.now()
     const durationMs = () => Math.round(performance.now() - start)
 
-    // Probes call the health check every few seconds
-    const completed = rpc.startsWith(`${HealthController.name}.`) ? 'debug' : 'info'
+    // Probes call the health check every few seconds, and search-svc reads the search feed every second
+    const completed = rpc.startsWith(`${HealthController.name}.`) || rpc === `${SearchFeedController.name}.listChanges` ? 'debug' : 'info'
 
     // The call's span (see tracing.ts) carries its request id, which leads to its log lines
     setRequestId(requestId)

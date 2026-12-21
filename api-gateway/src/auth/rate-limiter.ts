@@ -18,7 +18,7 @@ export interface RateLimit {
 const MINUTE = 60 * 1000
 
 /**
- * The limits of the auth endpoints. They are counted in Redis, so they hold across every gateway replica.
+ * The limits of the auth endpoints, and of search. They are counted in Redis, so they hold across every gateway replica.
  * - login: every attempt per client IP, against password spraying. Failed attempts only, per account (the email as
  *   typed, known or not) and client IP, against guessing one account's password; and per account from every IP, at a
  *   higher limit, against guessing it from many IPs. Someone else's wrong passwords then lock the owner out only
@@ -30,6 +30,7 @@ const MINUTE = 60 * 1000
  * - forgotPassword: per client IP, and per account (the email as typed, known or not), so that nobody can flood an
  *   inbox with reset mails.
  * - resetPassword: per client IP.
+ * - search: per client IP, since every search is a query of the search index.
  */
 export const RATE_LIMITS = {
   loginPerIp: { limit: 50, windowMs: 15 * MINUTE },
@@ -40,7 +41,8 @@ export const RATE_LIMITS = {
   passwordCheckPerAccount: { limit: 10, windowMs: 15 * MINUTE },
   forgotPasswordPerIp: { limit: 10, windowMs: 60 * MINUTE },
   forgotPasswordPerAccount: { limit: 3, windowMs: 60 * MINUTE },
-  resetPasswordPerIp: { limit: 20, windowMs: 15 * MINUTE }
+  resetPasswordPerIp: { limit: 20, windowMs: 15 * MINUTE },
+  searchPerIp: { limit: 120, windowMs: MINUTE }
 } satisfies Record<string, RateLimit>
 
 export type RateLimitName = keyof typeof RATE_LIMITS

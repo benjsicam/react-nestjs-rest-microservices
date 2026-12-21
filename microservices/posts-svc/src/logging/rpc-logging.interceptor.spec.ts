@@ -18,6 +18,11 @@ class HealthController {
   check() {}
 }
 
+class SearchFeedController {
+  listChanges() {}
+  ackChanges() {}
+}
+
 const contextOf = (metadata?: Metadata, controller: new () => any = UsersController, handler = 'findMany'): ExecutionContext =>
   ({
     switchToRpc: () => ({ getContext: () => metadata }),
@@ -77,6 +82,27 @@ describe('RpcLoggingInterceptor', () => {
 
     expect(logger.debug).toHaveBeenCalledWith(expect.objectContaining({ rpc: 'HealthController.check' }), 'RPC completed')
     expect(logger.info).not.toHaveBeenCalled()
+  })
+
+  it("logs search-svc's reads of the search feed at debug level, and the rest of the feed at info", async () => {
+    const { logger, interceptor } = setup()
+
+    await lastValueFrom(
+      interceptor.intercept(
+        contextOf(new Metadata(), SearchFeedController, 'listChanges'),
+        handler(() => of({ changes: [] }))
+      )
+    )
+    await lastValueFrom(
+      interceptor.intercept(
+        contextOf(new Metadata(), SearchFeedController, 'ackChanges'),
+        handler(() => of({}))
+      )
+    )
+
+    expect(logger.debug).toHaveBeenCalledWith(expect.objectContaining({ rpc: 'SearchFeedController.listChanges' }), 'RPC completed')
+    expect(logger.info).toHaveBeenCalledTimes(1)
+    expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({ rpc: 'SearchFeedController.ackChanges' }), 'RPC completed')
   })
 
   it("logs the caller's mistakes as warnings", async () => {

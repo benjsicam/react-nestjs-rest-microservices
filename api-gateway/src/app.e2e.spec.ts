@@ -37,6 +37,7 @@ describe('API gateway (end to end)', () => {
   let health: Record<string, Mock>
   let redis: Redis
   let mailer: { send: Mock }
+  let search: { search: Mock }
 
   const ALLOWED_ORIGIN = 'https://app.example.com'
   const PASSWORD = 'correct horse battery'
@@ -85,7 +86,7 @@ describe('API gateway (end to end)', () => {
   const expectUnauthorized = (result: { status: number; body: any }) => expectError(result, 401, 'UNAUTHENTICATED', 'Unauthorized')
 
   beforeAll(async () => {
-    ;({ app, url, users, posts, comments, health, redis, mailer } = await startApp({ CORS_ORIGINS: `${ALLOWED_ORIGIN}, https://admin.example.com/`, TRUST_PROXY: '127.0.0.1' }))
+    ;({ app, url, users, posts, comments, health, redis, mailer, search } = await startApp({ CORS_ORIGINS: `${ALLOWED_ORIGIN}, https://admin.example.com/`, TRUST_PROXY: '127.0.0.1' }))
   })
 
   afterAll(async () => {
@@ -99,6 +100,7 @@ describe('API gateway (end to end)', () => {
       service.calls.length = 0
     }
     mailer.send.mockClear()
+    search.search.mockClear()
   })
 
   describe('health endpoints', () => {
@@ -144,7 +146,7 @@ describe('API gateway (end to end)', () => {
 
       expect(response.status).toBe(200)
       expect(response.body).toEqual(expect.objectContaining({ openapi: expect.stringMatching(/^3\./), info: expect.objectContaining({ title: 'REST Blog API' }) }))
-      expect(Object.keys(response.body.paths)).toEqual(expect.arrayContaining(['/auth/login', '/posts', '/posts/{id}/comments/events']))
+      expect(Object.keys(response.body.paths)).toEqual(expect.arrayContaining(['/auth/login', '/posts', '/posts/{id}/comments/events', '/search']))
     })
   })
 
@@ -1584,6 +1586,163 @@ describe('API gateway (end to end)', () => {
       expectError(await call('get', '/posts', { query: { expand: 'author' } }), 404, 'NOT_FOUND', 'Record not found.')
       // Every author in one batch, the missing one included
       expect(callsTo(users, 'findMany')).toHaveLength(1)
+    })
+  })
+
+  describe('search', () => {
+    const now = new Date().toISOString()
+    const seed = (service: FakeService, row: Record<string, any>) => service.rows.push({ createdAt: now, updatedAt: now, version: 0, ...row })
+    const hit = (type: string, id: string, cursor = id) => ({ type, id, score: 1.5, cursor, highlights: [{ field: 'title', parts: [{ text: 'zebra', match: true }] }] })
+    const answer = (hits: ReturnType<typeof hit>[], more: Record<string, unknown> = {}) => search.search.mockReturnValueOnce(of({ hits, totalCount: hits.length, hasNextPage: false, ...more }))
+
+    const author = '00000000-0000-4000-8000-a00000000001'
+    const reader = '00000000-0000-4000-8000-a00000000002'
+    const published = '00000000-0000-4000-8000-b00000000001'
+    const draft = '00000000-0000-4000-8000-b00000000002'
+    const onPublished = '00000000-0000-4000-8000-c00000000001'
+    const onDraft = '00000000-0000-4000-8000-c00000000002'
+
+    beforeEach(() => {
+      seed(users, { id: author, name: 'Zebra Author', email: 'author@example.com' })
+      seed(users, { id: reader, name: 'Reader', email: 'reader@example.com' })
+      seed(posts, { id: published, title: 'Zebra crossing', body: 'Body', published: true, author })
+      seed(posts, { id: draft, title: 'Zebra draft', body: 'Body', published: false, author })
+      seed(comments, { id: onPublished, text: 'Zebra comment', post: published, author: reader, postDraft: false, postAuthor: author })
+      seed(comments, { id: onDraft, text: 'Zebra note', post: draft, author, postDraft: true, postAuthor: author })
+    })
+
+    it('answers the records found, in the order of the search, with their authors and without emails', async () => {
+      answer([hit('RECORD_TYPE_COMMENT', onPublished), hit('RECORD_TYPE_POST', published), hit('RECORD_TYPE_USER', author)], { totalCount: 7, hasNextPage: true })
+
+      const { status, body } = await call('get', '/search', { query: { q: 'zebra', type: 'post,comment,user', author, sort: 'newest', first: '3', after: 'previous', from: '2026-01-01T00:00:00Z' } })
+
+      expect(status).toBe(200)
+      expect(search.search).toHaveBeenCalledWith({
+        query: 'zebra',
+        types: ['RECORD_TYPE_POST', 'RECORD_TYPE_COMMENT', 'RECORD_TYPE_USER'],
+        author,
+        from: '2026-01-01T00:00:00Z',
+        to: undefined,
+        sort: 'SEARCH_SORT_NEWEST',
+        first: 3,
+        after: 'previous',
+        viewer: ''
+      })
+      expect(body.data.map(({ type }) => type)).toEqual(['comment', 'post', 'user'])
+      expect(body.data[0]).toEqual({
+        type: 'comment',
+        score: 1.5,
+        cursor: onPublished,
+        highlights: [{ field: 'title', parts: [{ text: 'zebra', match: true }] }],
+        comment: expect.objectContaining({ id: onPublished, text: 'Zebra comment', author: expect.objectContaining({ name: 'Reader' }), post: expect.objectContaining({ id: published }) })
+      })
+      expect(body.data[1].post).toEqual(expect.objectContaining({ id: published, author: expect.objectContaining({ id: author, name: 'Zebra Author' }) }))
+      expect(body.data[2].user).toEqual(expect.objectContaining({ id: author, name: 'Zebra Author' }))
+      expect(JSON.stringify(body)).not.toContain('@example.com')
+      expect(body.pageInfo).toEqual({ startCursor: onPublished, endCursor: author, hasNextPage: true, hasPreviousPage: true })
+      expect(body.totalCount).toBe(7)
+    })
+
+    it('looks up the records of a page with one call per service and relation', async () => {
+      answer([hit('RECORD_TYPE_POST', published), hit('RECORD_TYPE_COMMENT', onPublished), hit('RECORD_TYPE_USER', reader)])
+      for (const service of [users, posts, comments]) service.calls.length = 0
+
+      await call('get', '/search', { query: { q: 'zebra' } })
+
+      // The posts found, then the posts of the comments found
+      expect(posts.calls.map(({ method }) => method)).toEqual(['findMany', 'findMany'])
+      expect(comments.calls.map(({ method }) => method)).toEqual(['findMany'])
+      expect(users.calls.map(({ method }) => method)).toEqual(['findMany'])
+    })
+
+    it('leaves out a draft, and the comments on it, for anyone but its author', async () => {
+      const found = [hit('RECORD_TYPE_POST', draft), hit('RECORD_TYPE_COMMENT', onDraft), hit('RECORD_TYPE_POST', published)]
+
+      answer(found)
+      const visitor = (await call('get', '/search', { query: { q: 'zebra' } })).body
+
+      expect(visitor.data.map(({ post, comment }) => (post ?? comment).id)).toEqual([published])
+      // What is left out is not counted either
+      expect(visitor.totalCount).toBe(1)
+
+      const { cookie, user } = await signupAndLogin('someone@example.com')
+
+      answer(found)
+      expect((await call('get', '/search', { query: { q: 'zebra' }, cookie })).body.data.map(({ post, comment }) => (post ?? comment).id)).toEqual([published])
+      expect(search.search).toHaveBeenLastCalledWith(expect.objectContaining({ viewer: user.id }))
+    })
+
+    it('answers the author their draft and the comments on it', async () => {
+      const { cookie, user } = await signupAndLogin('author@example.org')
+
+      posts.rows.find((row) => row.id === draft).author = user.id
+      comments.rows.find((row) => row.id === onDraft).postAuthor = user.id
+      answer([hit('RECORD_TYPE_POST', draft), hit('RECORD_TYPE_COMMENT', onDraft)])
+
+      const { body } = await call('get', '/search', { query: { q: 'zebra' }, cookie })
+
+      expect(body.data.map(({ type }) => type)).toEqual(['post', 'comment'])
+      expect(body.data[1].comment.post).toEqual(expect.objectContaining({ id: draft, published: false }))
+    })
+
+    it('leaves out the records deleted since they were indexed', async () => {
+      answer([hit('RECORD_TYPE_POST', randomUUID()), hit('RECORD_TYPE_COMMENT', randomUUID()), hit('RECORD_TYPE_USER', randomUUID()), hit('RECORD_TYPE_POST', published)])
+
+      const { status, body } = await call('get', '/search', { query: { q: 'zebra' } })
+
+      expect(status).toBe(200)
+      expect(body.data.map(({ post }) => post.id)).toEqual([published])
+      expect(body.totalCount).toBe(1)
+    })
+
+    it.each([
+      ['an empty query', { q: '' }],
+      ['no query', {}],
+      ['a query over 200 characters', { q: 'z'.repeat(201) }],
+      ['an unknown type', { q: 'zebra', type: 'video' }],
+      ['an author that is not an id', { q: 'zebra', author: 'someone' }],
+      ['a date that is not ISO 8601', { q: 'zebra', from: 'yesterday' }],
+      ['a page over 50', { q: 'zebra', first: '51' }],
+      ['an unknown sort', { q: 'zebra', sort: 'oldest' }]
+    ])('refuses %s', async (_, query) => {
+      expectError(await call('get', '/search', { query }), 400, 'BAD_REQUEST')
+      expect(search.search).not.toHaveBeenCalled()
+    })
+
+    it('shows the search service’s refusal of a query', async () => {
+      search.search.mockReturnValueOnce(throwError(() => Object.assign(new Error('3 INVALID_ARGUMENT'), { code: 3, details: 'The cursor is invalid.' })))
+
+      expectError(await call('get', '/search', { query: { q: 'zebra', after: 'forged' } }), 400, 'BAD_USER_INPUT', 'The cursor is invalid.')
+    })
+
+    it.each([
+      ['UNAVAILABLE', 14],
+      ['DEADLINE_EXCEEDED', 4]
+    ])('answers SERVICE_UNAVAILABLE while search is down (%s)', async (_, code) => {
+      search.search.mockReturnValueOnce(throwError(() => Object.assign(new Error(`${code} down`), { code, details: 'down' })))
+
+      expectError(await call('get', '/search', { query: { q: 'zebra' } }), 503, 'SERVICE_UNAVAILABLE', 'Search is unavailable right now. Try again in a moment.')
+      // The rest of the API goes on
+      expect((await call('get', '/posts')).status).toBe(200)
+    })
+
+    it('masks any other failure of the search service', async () => {
+      search.search.mockReturnValueOnce(throwError(() => Object.assign(new Error('13 INTERNAL'), { code: 13, details: 'boom' })))
+
+      expectError(await call('get', '/search', { query: { q: 'zebra' } }), 500, 'INTERNAL_SERVER_ERROR', 'Unexpected error.')
+    })
+
+    it('limits searches per client address', async () => {
+      const { limit, windowMs } = RATE_LIMITS.searchPerIp
+
+      await redis.set('ratelimit:searchPerIp:10.0.8.1', limit, 'PX', windowMs)
+
+      const limited = await call('get', '/search', { query: { q: 'zebra' }, headers: { 'x-forwarded-for': '10.0.8.1' } })
+
+      expectError(limited, 429, 'TOO_MANY_REQUESTS', 'Too many attempts. Try again later.')
+      expect(Number(limited.response.get('retry-after'))).toBeGreaterThan(0)
+      expect(search.search).not.toHaveBeenCalled()
+      expect((await call('get', '/search', { query: { q: 'zebra' }, headers: { 'x-forwarded-for': '10.0.8.2' } })).status).toBe(200)
     })
   })
 
