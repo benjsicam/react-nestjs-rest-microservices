@@ -14,9 +14,10 @@ export interface TemplateDefinition {
 
 /**
  * A value of a checked context as one line of text, a list joined with commas: a line break in a name or a title would
- * otherwise start a paragraph of its own, which would read as the mail's own words.
+ * otherwise start a paragraph of its own, which would read as the mail's own words. Every run of white space is one
+ * space, as in the Go mailers; one quantifier, so that the time it takes grows with the text, not its square.
  */
-const show = (value: unknown): string => (Array.isArray(value) ? value.join(', ') : String(value)).replace(/\s*[\r\n]+\s*/g, ' ')
+const show = (value: unknown): string => (Array.isArray(value) ? value.join(', ') : String(value)).replace(/\s+/g, ' ').trim()
 
 /** Text quoted on every line, as mail clients quote, so that no line of it reads as the mail's own words. */
 const quote = (value: unknown): string =>

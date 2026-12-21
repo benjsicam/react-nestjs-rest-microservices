@@ -72,6 +72,12 @@ describe('templates', async () => {
     expect(text).toBe('Hi Ada Lovelace,\n\nBob commented on your post "Hello World":\n\n> First line\n>\n> Third line\n')
   })
 
+  it('writes a name or a title with single spaces, as the Go mailers do, and in time however many spaces it holds', async () => {
+    const { text } = await render('new-comment', { postAuthor: '  Ada   Lovelace ', commentAuthor: `Bob${' '.repeat(100_000)}x`, comment: 'Hi', post: 'Hello \t World' })
+
+    expect(text).toBe(`Hi Ada Lovelace,\n\nBob x commented on your post "Hello World":\n\n> Hi\n`)
+  })
+
   it('links to the password reset page, for the given time', async () => {
     const { html } = await render('password-reset')
 
