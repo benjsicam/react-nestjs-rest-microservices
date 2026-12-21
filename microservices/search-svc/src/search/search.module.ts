@@ -2,7 +2,7 @@ import { join } from 'node:path'
 
 import { BeforeApplicationShutdown, Inject, Module, OnApplicationBootstrap } from '@nestjs/common'
 import { ConfigModule, ConfigService } from '@nestjs/config'
-import { ClientGrpc, ClientProxyFactory, Transport } from '@nestjs/microservices'
+import { ClientGrpcProxy, ClientProxyFactory, Transport } from '@nestjs/microservices'
 import { PinoLogger } from 'nestjs-pino'
 import { lastValueFrom, Observable } from 'rxjs'
 
@@ -27,8 +27,18 @@ const FEED_URLS: [RecordType, string][] = [
 
 type Observed<T> = { [K in keyof T]: T[K] extends (input: infer I) => Promise<infer O> ? (input: I) => Observable<O> : never }
 
+/** A feed's client, and its connection to the service, to close once indexing has stopped. */
+export interface FeedConnection extends FeedClient {
+  close(): void
+}
+
+/** A feed, with a client whose connection the module closes when the application shuts down. */
+export interface ConnectedFeed extends Feed {
+  client: FeedConnection
+}
+
 /** A feed's client, from a gRPC client of its service: int64 sequences as decimal strings, which no number rounds. */
-export const feedClient = (url: string): FeedClient => {
+export const feedClient = (url: string): FeedConnection => {
   const grpc = ClientProxyFactory.create({
     transport: Transport.GRPC,
     options: {
@@ -38,14 +48,15 @@ export const feedClient = (url: string): FeedClient => {
       loader: { keepCase: true, enums: String, longs: String, oneofs: true, arrays: true },
       channelOptions: { interceptors: [deadlineInterceptor(FEED_TIMEOUT_MS)] }
     }
-  }) as unknown as ClientGrpc
+  }) as ClientGrpcProxy
   let service: Observed<FeedClient> | undefined
   const feed = () => (service ??= grpc.getService<Observed<FeedClient>>(SEARCH_FEED_SERVICE))
 
   return {
     listChanges: (input) => lastValueFrom(feed().listChanges(input)),
     ackChanges: (input) => lastValueFrom(feed().ackChanges(input)),
-    queueReindex: (input) => lastValueFrom(feed().queueReindex(input))
+    queueReindex: (input) => lastValueFrom(feed().queueReindex(input)),
+    close: () => grpc.close()
   }
 }
 
@@ -80,7 +91,7 @@ const required = (config: ConfigService, name: string): string => {
     {
       provide: FEEDS,
       inject: [ConfigService],
-      useFactory: (config: ConfigService): Feed[] => FEED_URLS.map(([type, name]) => ({ type, client: feedClient(required(config, name)) }))
+      useFactory: (config: ConfigService): ConnectedFeed[] => FEED_URLS.map(([type, name]) => ({ type, client: feedClient(required(config, name)) }))
     },
     {
       provide: INDEXER,
@@ -95,15 +106,25 @@ const required = (config: ConfigService, name: string): string => {
   exports: [SEARCH_INDEX]
 })
 export class SearchModule implements OnApplicationBootstrap, BeforeApplicationShutdown {
-  constructor(@Inject(INDEXER) private readonly indexer: Indexer) {}
+  constructor(
+    @Inject(INDEXER) private readonly indexer: Indexer,
+    @Inject(FEEDS) private readonly feeds: ConnectedFeed[]
+  ) {}
 
   /** Indexes in the background, once the gRPC server is up: searches are answered while the index fills. */
   onApplicationBootstrap(): void {
     this.indexer.start()
   }
 
-  /** Stops indexing before the process exits, after the batch being indexed. */
-  beforeApplicationShutdown(): Promise<void> {
-    return this.indexer.stop()
+  /**
+   * Stops indexing before the process exits, after the batch being indexed, then closes the feeds' connections, which
+   * nothing else closes: they are not clients of a ClientsModule.
+   */
+  async beforeApplicationShutdown(): Promise<void> {
+    try {
+      await this.indexer.stop()
+    } finally {
+      for (const { client } of this.feeds) client.close()
+    }
   }
 }

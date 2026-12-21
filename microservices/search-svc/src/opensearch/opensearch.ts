@@ -19,7 +19,10 @@ export interface OpenSearchConfig {
  */
 export const REQUEST_TIMEOUT_MS = 5_000
 
-/** How many times a request is sent again after a failure to reach the cluster or an overloaded node (429 too: a node that sheds load says so). */
+/**
+ * How many times a request is sent again after a failure to reach the cluster or an overloaded node (429 too: a node
+ * that sheds load says so), but not after a timeout (see send).
+ */
 const MAX_RETRIES = 2
 const RETRY_STATUSES = new Set([429, 502, 503, 504])
 
@@ -166,7 +169,9 @@ export class OpenSearch {
 
         await response.body?.cancel()
       } catch (error) {
-        if (attempt === MAX_RETRIES) throw new Error(`opensearch: ${describe(error)}`, { cause: error })
+        // A node that hangs is not asked again: each attempt would wait for the timeout once more, and hold the search
+        // until the gateway's deadline, which is what the timeout is there to prevent
+        if (attempt === MAX_RETRIES || isTimeout(error)) throw new Error(`opensearch: ${describe(error)}`, { cause: error })
       }
 
       await sleep(100 * (attempt + 1))
@@ -311,11 +316,14 @@ const errorType = async (response: Response): Promise<string> => {
   return STATUS_CODES[response.status] ?? String(response.status)
 }
 
+/** Whether a request was cut short by its timeout (AbortSignal.timeout). */
+const isTimeout = (error: unknown): boolean => error instanceof Error && error.name === 'TimeoutError'
+
 /** Why a request could not be sent: fetch puts the reason (ECONNREFUSED, a timeout) in the cause. */
 const describe = (error: unknown): string => {
   const cause = (error as { cause?: { code?: string; message?: string } })?.cause
 
-  if (error instanceof Error && error.name === 'TimeoutError') return `no answer within ${REQUEST_TIMEOUT_MS} ms`
+  if (isTimeout(error)) return `no answer within ${REQUEST_TIMEOUT_MS} ms`
 
   return cause?.code ?? cause?.message ?? (error instanceof Error ? error.message : String(error))
 }

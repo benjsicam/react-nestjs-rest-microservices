@@ -73,10 +73,11 @@ describe('OpenSearch', () => {
     expect(fetch).toHaveBeenCalledTimes(3)
   })
 
-  it('says that a request timed out', async () => {
+  it('says that a request timed out, and does not send it again', async () => {
     fetch.mockRejectedValue(Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }))
 
     await expect(openSearch.request('ping', 'cluster', 'HEAD', '/')).rejects.toThrow('opensearch: no answer within 5000 ms')
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 
   it('makes searches unavailable when the cluster is out of reach, overloaded or has no index, but not when it refuses the search', async () => {
