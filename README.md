@@ -170,7 +170,7 @@ Lists (`GET /users`, `/posts`, `/me/posts`, `/comments` and the posts and commen
 
 Each email has one account: users-svc keeps a unique index on it, so two signups (or email changes) racing for one email get `Email taken` for the second.
 
-Drafts are private: `GET /posts`, `/posts/count`, `/posts/{id}` and `/users/{id}/posts` show a draft only to its author (sign-in is optional there). A user's email is shown only to themselves, on `/me`; `/users` and `/users/{id}` give public profiles.
+Drafts are private: `GET /posts`, `/posts/count`, `/posts/{id}` and `/users/{id}/posts` show a draft only to its author (sign-in is optional there), and so are their comments. comments-svc keeps, on each comment, whether its post is a draft and who wrote it (`setPostVisibility`); comments written before it did are brought in line with their posts by the gateway, in the background each time it starts, which takes one query once none is left. A user's email is shown only to themselves, on `/me`; `/users` and `/users/{id}` give public profiles.
 
 `where` and `orderBy` filter and sort, as JSON in the query string, and mirror Prisma Client's inputs, so the gateway passes them to the microservices unchanged, as JSON in the `commons.Query` gRPC message. The counts (`/users/count`, ...) take `q` and `where` too:
 

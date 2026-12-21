@@ -4,6 +4,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config'
 import { ClientProxyFactory, Transport, ClientGrpcProxy } from '@nestjs/microservices'
 
 import { CommentsController } from './comments.controller'
+import { CommentVisibilityBackfill } from './comment-visibility-backfill'
 
 import { UtilsModule } from '../utils/utils.module'
 import { grpcChannelOptions } from '../grpc/client-options'
@@ -38,7 +39,8 @@ import { COMMENTS_SERVICE_CLIENT, COMMENT_PACKAGE } from './comments.constants'
         })
       },
       inject: [ConfigService]
-    }
+    },
+    CommentVisibilityBackfill
   ],
   exports: [COMMENTS_SERVICE_CLIENT]
 })
