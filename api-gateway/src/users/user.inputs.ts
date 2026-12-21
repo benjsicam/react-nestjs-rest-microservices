@@ -1,28 +1,33 @@
 import { ApiProperty, ApiPropertyOptional, ApiSchema } from '@nestjs/swagger'
-import { IsEmail, IsInt, IsNotEmpty, IsOptional, IsString, Min } from 'class-validator'
+import { IsEmail, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator'
 
+import { LIMITS } from '../commons/limits.constants'
 import { DateTimeFilter, IntFilter, PageQuery, SearchQuery, SortOrder, StringFilter, UuidFilter } from '../commons/commons.dto'
 import { JsonQueryParam, OptionalEnum, OptionalNested } from '../commons/decorators'
 
 @ApiSchema({ name: 'SignupInput' })
 export class SignupUserInput {
-  @ApiProperty()
+  @ApiProperty({ maxLength: LIMITS.NAME_MAX_LENGTH })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(LIMITS.NAME_MAX_LENGTH)
   name: string
 
-  @ApiProperty({ format: 'email' })
+  @ApiProperty({ format: 'email', maxLength: LIMITS.EMAIL_MAX_LENGTH })
   @IsEmail()
+  @MaxLength(LIMITS.EMAIL_MAX_LENGTH)
   email: string
 
-  @ApiProperty({ minLength: 8 })
+  @ApiProperty({ minLength: 8, maxLength: 72, description: '8 characters to 72 bytes' })
   @IsString()
+  @MaxLength(72)
   password: string
 
-  @ApiPropertyOptional({ type: 'integer', minimum: 0, nullable: true, description: 'null for none' })
+  @ApiPropertyOptional({ type: 'integer', minimum: 0, maximum: LIMITS.AGE_MAX, nullable: true, description: 'null for none' })
   @IsOptional()
   @IsInt()
   @Min(0)
+  @Max(LIMITS.AGE_MAX)
   age?: number
 }
 
@@ -39,23 +44,26 @@ export class LoginUserInput {
 
 @ApiSchema({ name: 'UpdateProfileInput' })
 export class UpdateProfileInput {
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ maxLength: LIMITS.NAME_MAX_LENGTH })
   @IsOptional()
   @IsString()
   @IsNotEmpty()
+  @MaxLength(LIMITS.NAME_MAX_LENGTH)
   name?: string
 
-  @ApiPropertyOptional({ type: 'integer', minimum: 0, nullable: true, description: 'null for none' })
+  @ApiPropertyOptional({ type: 'integer', minimum: 0, maximum: LIMITS.AGE_MAX, nullable: true, description: 'null for none' })
   @IsOptional()
   @IsInt()
   @Min(0)
+  @Max(LIMITS.AGE_MAX)
   age?: number
 }
 
 @ApiSchema({ name: 'UpdateEmailInput' })
 export class UpdateEmailInput {
-  @ApiProperty({ format: 'email' })
+  @ApiProperty({ format: 'email', maxLength: LIMITS.EMAIL_MAX_LENGTH })
   @IsEmail()
+  @MaxLength(LIMITS.EMAIL_MAX_LENGTH)
   email: string
 
   @ApiProperty()
@@ -69,8 +77,9 @@ export class UpdatePasswordInput {
   @IsString()
   currentPassword: string
 
-  @ApiProperty({ minLength: 8 })
+  @ApiProperty({ minLength: 8, maxLength: 72, description: '8 characters to 72 bytes' })
   @IsString()
+  @MaxLength(72)
   newPassword: string
 
   @ApiProperty()
@@ -91,8 +100,9 @@ export class ResetPasswordInput {
   @IsString()
   token: string
 
-  @ApiProperty({ minLength: 8 })
+  @ApiProperty({ minLength: 8, maxLength: 72, description: '8 characters to 72 bytes' })
   @IsString()
+  @MaxLength(72)
   newPassword: string
 
   @ApiProperty()

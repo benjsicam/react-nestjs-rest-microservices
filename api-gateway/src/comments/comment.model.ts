@@ -13,6 +13,10 @@ export interface CommentRecord {
   createdAt: string
   updatedAt: string
   version: number
+  /** Whether the post is a draft (left out when false): only the post's author may then read the comment. */
+  postDraft?: boolean
+  /** The post's author. */
+  postAuthor?: string
 }
 
 @ApiSchema({ name: 'Comment' })

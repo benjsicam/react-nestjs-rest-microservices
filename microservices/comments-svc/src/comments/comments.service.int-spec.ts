@@ -84,6 +84,43 @@ describe('CommentsService (PostgreSQL, Redis)', () => {
     await expect(service.count()).resolves.toBe(1)
   })
 
+  it('hides and shows the comments of a post without changing their version or updatedAt, and uncaches them', async () => {
+    const before = await prisma.comment.findMany({ where: { post }, orderBy: { id: 'asc' } })
+    await service.findUnique(before[0].id)
+
+    await expect(service.setPostVisibility({ post, draft: true, author })).resolves.toBe(4)
+    await expect(service.setPostVisibility({ post, draft: true, author })).resolves.toBe(0)
+
+    const hidden = await prisma.comment.findMany({ where: { post }, orderBy: { id: 'asc' } })
+    expect(hidden.map(({ postDraft, postAuthor }) => ({ postDraft, postAuthor }))).toEqual(before.map(() => ({ postDraft: true, postAuthor: author })))
+    expect(hidden.map(({ updatedAt, version }) => ({ updatedAt, version }))).toEqual(before.map(({ updatedAt, version }) => ({ updatedAt, version })))
+    // Guarded, as after any write, so that the next read loads it from the database
+    expect(await cached(before[0].id)).toBe('')
+    await expect(service.findUnique(before[0].id)).resolves.toEqual(expect.objectContaining({ postDraft: true, postAuthor: author }))
+    expect(await service.count({ where: { postDraft: false } })).toBe(1)
+
+    await expect(service.setPostVisibility({ post, draft: false, author })).resolves.toBe(4)
+    expect(await service.count({ where: { postDraft: false } })).toBe(5)
+  })
+
+  it("finds the comments without a post author in pages by id, each after the last id of the one before, as the gateway's backfill does", async () => {
+    const ids = (page) => page.edges.map(({ node }) => node.id)
+
+    // A comment since comments carry their post's visibility, which the pages leave out
+    await prisma.comment.create({ data: { text: 'sixth', author, post: randomUUID(), postDraft: false, postAuthor: author } })
+
+    const all = (await prisma.comment.findMany({ where: { postAuthor: null }, orderBy: { id: 'asc' } })).map(({ id }) => id)
+
+    const first = await service.findMany({ where: { postAuthor: null }, orderBy: [{ id: 'asc' }], take: 3 })
+    expect(ids(first)).toEqual(all.slice(0, 3))
+
+    const second = await service.findMany({ where: { postAuthor: null, id: { gt: all[2] } }, orderBy: [{ id: 'asc' }], take: 3 })
+    expect(ids(second)).toEqual(all.slice(3))
+
+    await service.setPostVisibility({ post, draft: false, author })
+    await expect(service.count({ where: { postAuthor: null } })).resolves.toBe(1)
+  })
+
   it('caches a comment by id', async () => {
     const { id } = await service.findFirst({ where: { text: 'first' } })
 

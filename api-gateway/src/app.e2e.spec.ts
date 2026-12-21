@@ -411,6 +411,19 @@ describe('API gateway (end to end)', () => {
       ])
     })
 
+    it('keeps a session for two days without a visit, as long as its refresh cookie, and an access token for half an hour', async () => {
+      await signup()
+
+      const { cookies } = await login()
+      const lifetime = (cookie: string): number => {
+        const { iat, exp } = JSON.parse(Buffer.from(cookie.split(';')[0].split('=')[1].split('.')[1], 'base64url').toString())
+
+        return exp - iat
+      }
+
+      expect(cookies.map(lifetime)).toEqual([1800, 172800])
+    })
+
     const refresh = (cookie: string, headers: Record<string, string> = {}) => call('post', '/auth/refresh', { cookie, headers })
 
     const clearedCookies = [expect.stringMatching(/^access-token=; Max-Age=0;/), expect.stringMatching(/^refresh-token=; Max-Age=0;/)]
@@ -551,7 +564,7 @@ describe('API gateway (end to end)', () => {
     it.each([
       ['an invalid email', { name: 'Jane', email: 'jane', password: PASSWORD }, ['email must be an email']],
       ['a negative age', { name: 'Jane', email: 'jane@example.com', password: PASSWORD, age: -1 }, ['age must not be less than 0']],
-      ['no name', { email: 'jane@example.com', password: PASSWORD }, ['name should not be empty', 'name must be a string']],
+      ['no name', { email: 'jane@example.com', password: PASSWORD }, ['name must be shorter than or equal to 100 characters', 'name should not be empty', 'name must be a string']],
       ['a field accounts do not have', { name: 'Jane', email: 'jane@example.com', password: PASSWORD, admin: true }, ['property admin should not exist']]
     ])('refuses a signup with %s', async (_, body, message) => {
       expectError(await call('post', '/auth/signup', { body }), 400, 'BAD_REQUEST', message)
@@ -1250,6 +1263,240 @@ describe('API gateway (end to end)', () => {
       it('asks for a refresh, rather than hiding drafts, when the access token is no longer valid', async () => {
         expectUnauthorized(await call('get', '/posts', { cookie: 'access-token=expired' }))
         expectUnauthorized(await call('get', `/posts/${randomUUID()}`, { cookie: 'access-token=expired' }))
+        expectUnauthorized(await call('get', '/comments', { cookie: 'access-token=expired' }))
+      })
+
+      it("refuses a comment on another user's draft, or on no post", async () => {
+        const author = await signupAndLogin()
+        const other = await signupAndLogin('rafa@example.com')
+        const draft = await write(author.cookie, 'Draft', false)
+
+        for (const postId of [draft.id, randomUUID()]) {
+          expectError(await call('post', '/comments', { body: { text: 'Peek', postId }, cookie: other.cookie }), 400, 'BAD_USER_INPUT', 'Post not found.')
+        }
+
+        expect((await call('post', '/comments', { body: { text: 'Note to self', postId: draft.id }, cookie: author.cookie })).status).toBe(201)
+        expect(comments.rows).toEqual([expect.objectContaining({ text: 'Note to self', postDraft: true, postAuthor: author.user.id })])
+      })
+
+      it('hides the comments of a post while it is a draft, but from its author, and shows them once it is published again', async () => {
+        const author = await signupAndLogin()
+        const other = await signupAndLogin('rafa@example.com')
+        const post = await write(author.cookie, 'Published', true)
+        const comment = (await call('post', '/comments', { body: { text: 'Nice', postId: post.id }, cookie: other.cookie })).body
+
+        const texts = async (path: string, cookie?: string) => (await call('get', path, { cookie })).body.data.map(({ text }) => text)
+        const visible = async (cookie?: string) => ({
+          list: await texts('/comments', cookie),
+          ofPost: await texts(`/posts/${post.id}/comments`, cookie),
+          count: (await call('get', '/comments/count', { cookie })).body.count,
+          one: (await call('get', `/comments/${comment.id}`, { cookie })).status
+        })
+
+        expect((await call('patch', `/posts/${post.id}`, { body: { published: false }, cookie: author.cookie })).status).toBe(200)
+
+        const hidden = { list: [], ofPost: [], count: 0, one: 404 }
+        expect(await visible()).toEqual(hidden)
+        expect(await visible(other.cookie)).toEqual(hidden)
+        expect(await visible(author.cookie)).toEqual({ list: ['Nice'], ofPost: ['Nice'], count: 1, one: 200 })
+        expect(await texts(`/users/${other.user.id}/comments`, other.cookie)).toEqual([])
+
+        expect((await call('patch', `/posts/${post.id}`, { body: { published: true }, cookie: author.cookie })).status).toBe(200)
+        expect(await visible()).toEqual({ list: ['Nice'], ofPost: ['Nice'], count: 1, one: 200 })
+      })
+
+      const unavailable = () => throwError(() => Object.assign(new Error('14 UNAVAILABLE'), { code: 14, details: 'No connection established' }))
+
+      it('shows the comments again when the post cannot be unpublished', async () => {
+        const author = await signupAndLogin()
+        const other = await signupAndLogin('rafa@example.com')
+        const post = await write(author.cookie, 'Published', true)
+        await call('post', '/comments', { body: { text: 'Nice', postId: post.id }, cookie: other.cookie })
+        vi.spyOn(posts, 'update').mockReturnValueOnce(unavailable())
+
+        expectError(await call('patch', `/posts/${post.id}`, { body: { published: false }, cookie: author.cookie }), 500, 'INTERNAL_SERVER_ERROR')
+        expect(comments.calls.filter(({ method }) => method === 'setPostVisibility').map(({ args }) => args[0].draft)).toEqual([true, false])
+        expect((await call('get', '/comments/count')).body.count).toBe(1)
+      })
+
+      it('takes back a new comment that cannot be hidden, on a post unpublished meanwhile', async () => {
+        const author = await signupAndLogin()
+        const other = await signupAndLogin('rafa@example.com')
+        const post = await write(author.cookie, 'Published', true)
+        // Unpublished between createComment's look at the post and the comment's creation
+        vi.spyOn(comments, 'create').mockImplementationOnce((data) => {
+          posts.rows[0].published = false
+
+          return FakeService.prototype.create.call(comments, data)
+        })
+        vi.spyOn(comments, 'setPostVisibility').mockReturnValueOnce(unavailable())
+
+        expectError(await call('post', '/comments', { body: { text: 'Too late', postId: post.id }, cookie: other.cookie }), 500, 'INTERNAL_SERVER_ERROR')
+        expect(comments.rows).toEqual([])
+      })
+
+      it('hides a new comment on a post unpublished meanwhile', async () => {
+        const author = await signupAndLogin()
+        const other = await signupAndLogin('rafa@example.com')
+        const post = await write(author.cookie, 'Published', true)
+        vi.spyOn(comments, 'create').mockImplementationOnce((data) => {
+          posts.rows[0].published = false
+
+          return FakeService.prototype.create.call(comments, data)
+        })
+
+        const created = await call('post', '/comments', { body: { text: 'Too late', postId: post.id }, cookie: other.cookie })
+
+        expect(created.status).toBe(201)
+        expect(comments.rows).toEqual([expect.objectContaining({ text: 'Too late', postDraft: true, postAuthor: author.user.id })])
+        expect((await call('get', '/comments/count')).body.count).toBe(0)
+      })
+
+      it('shows the comments again when hiding them fails part way', async () => {
+        const author = await signupAndLogin()
+        const other = await signupAndLogin('rafa@example.com')
+        const post = await write(author.cookie, 'Published', true)
+        await call('post', '/comments', { body: { text: 'Nice', postId: post.id }, cookie: other.cookie })
+        vi.spyOn(comments, 'setPostVisibility').mockImplementationOnce((visibility) => {
+          FakeService.prototype.setPostVisibility.call(comments, visibility)
+
+          return unavailable()
+        })
+
+        expectError(await call('patch', `/posts/${post.id}`, { body: { published: false }, cookie: author.cookie }), 500, 'INTERNAL_SERVER_ERROR')
+        expect(posts.rows[0].published).toBe(true)
+        expect((await call('get', '/comments/count')).body.count).toBe(1)
+      })
+
+      it('hides a comment created while its post was being unpublished', async () => {
+        const author = await signupAndLogin()
+        const other = await signupAndLogin('rafa@example.com')
+        const post = await write(author.cookie, 'Published', true)
+        // Created between the hiding of the post's comments and the post's change, by someone who found it published
+        vi.spyOn(posts, 'update').mockImplementationOnce((query, metadata) => {
+          comments.rows.push({ id: randomUUID(), text: 'Meanwhile', post: post.id, author: other.user.id, postDraft: false, postAuthor: author.user.id, version: 0 })
+
+          return FakeService.prototype.update.call(posts, query, metadata)
+        })
+
+        expect((await call('patch', `/posts/${post.id}`, { body: { published: false }, cookie: author.cookie })).status).toBe(200)
+        expect((await call('get', '/comments/count')).body.count).toBe(0)
+      })
+
+      it('takes back a new comment on a post deleted meanwhile', async () => {
+        const author = await signupAndLogin()
+        const other = await signupAndLogin('rafa@example.com')
+        const post = await write(author.cookie, 'Published', true)
+        vi.spyOn(comments, 'create').mockImplementationOnce((data) => {
+          posts.rows.length = 0
+
+          return FakeService.prototype.create.call(comments, data)
+        })
+
+        expectError(await call('post', '/comments', { body: { text: 'Too late', postId: post.id }, cookie: other.cookie }), 400, 'BAD_USER_INPUT', 'Post not found.')
+        expect(comments.rows).toEqual([])
+      })
+
+      it('takes back a new comment when its post cannot be read again', async () => {
+        const author = await signupAndLogin()
+        const other = await signupAndLogin('rafa@example.com')
+        const post = await write(author.cookie, 'Published', true)
+        vi.spyOn(posts, 'findUnique')
+          .mockImplementationOnce((query) => FakeService.prototype.findUnique.call(posts, query))
+          .mockReturnValueOnce(unavailable())
+
+        expectError(await call('post', '/comments', { body: { text: 'Unsure', postId: post.id }, cookie: other.cookie }), 500, 'INTERNAL_SERVER_ERROR')
+        expect(comments.rows).toEqual([])
+      })
+
+      it('shows a new comment on a draft published meanwhile', async () => {
+        const author = await signupAndLogin()
+        const draft = await write(author.cookie, 'Draft', false)
+        vi.spyOn(comments, 'create').mockImplementationOnce((data) => {
+          posts.rows[0].published = true
+
+          return FakeService.prototype.create.call(comments, data)
+        })
+
+        expect((await call('post', '/comments', { body: { text: 'First', postId: draft.id }, cookie: author.cookie })).status).toBe(201)
+        expect((await call('get', '/comments/count')).body.count).toBe(1)
+      })
+
+      it("does not hide the comments of another user's post", async () => {
+        const author = await signupAndLogin()
+        const other = await signupAndLogin('rafa@example.com')
+        const post = await write(author.cookie, 'Published', true)
+        await call('post', '/comments', { body: { text: 'Nice', postId: post.id }, cookie: other.cookie })
+
+        expect((await call('patch', `/posts/${post.id}`, { body: { published: false }, cookie: other.cookie })).status).toBe(403)
+        expect(comments.calls.filter(({ method }) => method === 'setPostVisibility')).toEqual([])
+        expect((await call('get', '/comments/count')).body.count).toBe(1)
+      })
+    })
+
+    describe('deleting', () => {
+      it('deletes the comments of a deleted post', async () => {
+        const author = await signupAndLogin()
+        const other = await signupAndLogin('rafa@example.com')
+        const post = (await call('post', '/posts', { body: { title: 'Short lived', body: '', published: true }, cookie: author.cookie })).body
+        await call('post', '/comments', { body: { text: 'Gone soon', postId: post.id }, cookie: other.cookie })
+
+        expect((await call('delete', `/posts/${post.id}`, { cookie: author.cookie })).status).toBe(204)
+        expect(comments.rows).toEqual([])
+      })
+
+      it('deletes everything an account wrote with it, and the comments others left on its posts', async () => {
+        const author = await signupAndLogin()
+        const other = await signupAndLogin('rafa@example.com')
+        const post = (await call('post', '/posts', { body: { title: 'Mine', body: '', published: true }, cookie: author.cookie })).body
+        const theirs = (await call('post', '/posts', { body: { title: 'Theirs', body: '', published: true }, cookie: other.cookie })).body
+        await call('post', '/comments', { body: { text: 'On mine', postId: post.id }, cookie: other.cookie })
+        await call('post', '/comments', { body: { text: 'On theirs', postId: theirs.id }, cookie: author.cookie })
+        await call('post', '/comments', { body: { text: 'Kept', postId: theirs.id }, cookie: other.cookie })
+
+        const deleted = await call('delete', '/me', { cookie: author.cookie })
+
+        expect(deleted.status).toBe(204)
+        expect(deleted.cookies.some((cookie) => cookie.startsWith('access-token=;'))).toBe(true)
+        expect(posts.rows.map(({ title }) => title)).toEqual(['Theirs'])
+        expect(comments.rows.map(({ text }) => text)).toEqual(['Kept'])
+        expect(users.rows.map(({ email }) => email)).toEqual(['rafa@example.com'])
+      })
+    })
+
+    describe('input limits', () => {
+      it.each([
+        ['an empty title', { title: '', body: 'Body', published: true }, 'title must be longer than or equal to 1 characters'],
+        ['a title that is too long', { title: 'a'.repeat(201), body: 'Body', published: true }, 'title must be shorter than or equal to 200 characters'],
+        ['a body that is too long', { title: 'Title', body: 'a'.repeat(20001), published: true }, 'body must be shorter than or equal to 20000 characters']
+      ])('refuses a post with %s', async (_, body, message) => {
+        const { cookie } = await signupAndLogin()
+
+        expectError(await call('post', '/posts', { body, cookie }), 400, 'BAD_REQUEST', [message])
+      })
+
+      it.each([
+        ['an empty comment', '', 'text must be longer than or equal to 1 characters'],
+        ['a comment that is too long', 'a'.repeat(2001), 'text must be shorter than or equal to 2000 characters']
+      ])('refuses %s', async (_, text, message) => {
+        const { cookie } = await signupAndLogin()
+
+        expectError(await call('post', '/comments', { body: { text, postId: randomUUID() }, cookie }), 400, 'BAD_REQUEST', [message])
+      })
+
+      it('refuses a password over 72 bytes, rather than cutting it short', async () => {
+        // 37 characters, but 74 bytes
+        const result = await call('post', '/auth/signup', { body: { name: 'Jane', email: 'jane@example.com', password: 'é'.repeat(37) } })
+
+        expectError(result, 400, 'BAD_USER_INPUT', 'Password must be at most 72 bytes.')
+        expect(users.rows).toEqual([])
+      })
+
+      it.each([
+        ['a name that is too long', { name: 'a'.repeat(101) }, 'name must be shorter than or equal to 100 characters'],
+        ['an age over 150', { age: 151 }, 'age must not be greater than 150']
+      ])('refuses a signup with %s', async (_, fields, message) => {
+        expectError(await call('post', '/auth/signup', { body: { name: 'Jane', email: 'jane@example.com', password: PASSWORD, ...fields } }), 400, 'BAD_REQUEST', [message])
       })
     })
 
@@ -1267,7 +1514,8 @@ describe('API gateway (end to end)', () => {
         where: JSON.stringify({ AND: [{ published: true }, { OR: [{ author: { equals: authorId } }, { NOT: [{ published: { equals: false } }] }] }] }),
         orderBy: JSON.stringify([{ author: 'asc' }, { title: 'desc' }])
       })
-      expect(comments.calls[0].args[0]).toEqual({ where: JSON.stringify({ AND: [{ post: { in: [postId] } }, { author: { not: { equals: authorId } } }] }) })
+      // Within what an anonymous reader may see: the comments on published posts
+      expect(comments.calls[0].args[0]).toEqual({ where: JSON.stringify({ AND: [{ postDraft: false }, { AND: [{ post: { in: [postId] } }, { author: { not: { equals: authorId } } }] }] }) })
     })
 
     it('refuses a comment on a post that is not a UUID', async () => {
@@ -1421,6 +1669,24 @@ describe('API gateway (end to end)', () => {
       while (titles.at(-1) !== 'Last') titles.push(((await stream.next()).data as any).title)
 
       expect(titles).toEqual(['Published', 'Withdrawn', 'Republished', 'Last'])
+    })
+
+    it('announces a published draft once, even when its comments cannot be shown at first', async () => {
+      const { cookie } = await signupAndLogin()
+      const stream = await open('/posts/events')
+      const draft = (await createPost(cookie, 'Draft', false)).id
+      vi.spyOn(comments, 'setPostVisibility').mockReturnValueOnce(throwError(() => Object.assign(new Error('14 UNAVAILABLE'), { code: 14, details: 'No connection established' })))
+
+      // The client retries the failed update: the post is published by then
+      expect((await call('patch', `/posts/${draft}`, { body: { title: 'Published', published: true }, cookie })).status).toBe(500)
+      expect((await call('patch', `/posts/${draft}`, { body: { published: true }, cookie })).status).toBe(200)
+      await createPost(cookie, 'Last')
+
+      const titles: string[] = []
+
+      while (titles.at(-1) !== 'Last') titles.push(((await stream.next()).data as any).title)
+
+      expect(titles).toEqual(['Published', 'Last'])
     })
 
     it('skips an event whose related records cannot load, and carries on', async () => {

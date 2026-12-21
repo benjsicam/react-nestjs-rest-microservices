@@ -806,6 +806,7 @@
         ]
       },
       "delete": {
+        "description": "With everything it wrote: its posts, the comments on them and its comments. Every session ends, on every device.",
         "operationId": "deleteAccount",
         "parameters": [],
         "responses": {
@@ -1118,7 +1119,7 @@
             }
           },
           "401": {
-            "description": "Not signed in, or the session has ended (UNAUTHENTICATED)",
+            "description": "An access token cookie that is invalid or has expired: refresh the session, or send none to read as a visitor (UNAUTHENTICATED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1279,7 +1280,7 @@
             }
           },
           "401": {
-            "description": "Not signed in, or the session has ended (UNAUTHENTICATED)",
+            "description": "An access token cookie that is invalid or has expired: refresh the session, or send none to read as a visitor (UNAUTHENTICATED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1416,7 +1417,7 @@
             }
           },
           "401": {
-            "description": "Not signed in, or the session has ended (UNAUTHENTICATED)",
+            "description": "An access token cookie that is invalid or has expired: refresh the session, or send none to read as a visitor (UNAUTHENTICATED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1458,7 +1459,7 @@
         ]
       },
       "patch": {
-        "description": "Only its author may. A draft that this publishes is announced on GET /posts/events.",
+        "description": "Only its author may. A draft that this publishes is announced on GET /posts/events. Unpublishing a post hides its comments from everyone but its author, until it is published again.",
         "operationId": "updatePost",
         "parameters": [
           {
@@ -1565,7 +1566,7 @@
         ]
       },
       "delete": {
-        "description": "Only its author may: the post of another user is answered as not found.",
+        "description": "Only its author may: the post of another user is answered as not found. Its comments are deleted with it.",
         "operationId": "deletePost",
         "parameters": [
           {
@@ -1943,7 +1944,7 @@
     },
     "/comments": {
       "get": {
-        "description": "A page of comments, searched by text with q.",
+        "description": "A page of comments, searched by text with q. The comments on a draft only for the draft's author.",
         "operationId": "getComments",
         "parameters": [
           {
@@ -2058,6 +2059,16 @@
               }
             }
           },
+          "401": {
+            "description": "An access token cookie that is invalid or has expired: refresh the session, or send none to read as a visitor (UNAUTHENTICATED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "500": {
             "description": "An unexpected error, logged with the requestId (INTERNAL_SERVER_ERROR)",
             "content": {
@@ -2069,6 +2080,12 @@
             }
           }
         },
+        "security": [
+          {},
+          {
+            "access-token": []
+          }
+        ],
         "summary": "List comments",
         "tags": [
           "comments"
@@ -2156,6 +2173,7 @@
     },
     "/comments/count": {
       "get": {
+        "description": "Counts the comments on a draft only for the draft's author.",
         "operationId": "getCommentCount",
         "parameters": [
           {
@@ -2202,6 +2220,16 @@
               }
             }
           },
+          "401": {
+            "description": "An access token cookie that is invalid or has expired: refresh the session, or send none to read as a visitor (UNAUTHENTICATED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "500": {
             "description": "An unexpected error, logged with the requestId (INTERNAL_SERVER_ERROR)",
             "content": {
@@ -2213,6 +2241,12 @@
             }
           }
         },
+        "security": [
+          {},
+          {
+            "access-token": []
+          }
+        ],
         "summary": "Count comments",
         "tags": [
           "comments"
@@ -2221,6 +2255,7 @@
     },
     "/comments/{id}": {
       "get": {
+        "description": "A comment on a draft only for the draft's author: anyone else gets 404.",
         "operationId": "getComment",
         "parameters": [
           {
@@ -2265,6 +2300,16 @@
               }
             }
           },
+          "401": {
+            "description": "An access token cookie that is invalid or has expired: refresh the session, or send none to read as a visitor (UNAUTHENTICATED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "The record does not exist, or is not yours (NOT_FOUND)",
             "content": {
@@ -2286,6 +2331,12 @@
             }
           }
         },
+        "security": [
+          {},
+          {
+            "access-token": []
+          }
+        ],
         "summary": "Get a comment",
         "tags": [
           "comments"
@@ -2469,6 +2520,7 @@
     },
     "/posts/{id}/comments": {
       "get": {
+        "description": "The comments on a draft only for the draft's author.",
         "operationId": "getPostComments",
         "parameters": [
           {
@@ -2591,6 +2643,16 @@
               }
             }
           },
+          "401": {
+            "description": "An access token cookie that is invalid or has expired: refresh the session, or send none to read as a visitor (UNAUTHENTICATED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "500": {
             "description": "An unexpected error, logged with the requestId (INTERNAL_SERVER_ERROR)",
             "content": {
@@ -2602,6 +2664,12 @@
             }
           }
         },
+        "security": [
+          {},
+          {
+            "access-token": []
+          }
+        ],
         "summary": "List a post's comments",
         "tags": [
           "comments",
@@ -2611,7 +2679,7 @@
     },
     "/posts/{id}/comments/events": {
       "get": {
-        "description": "Server-Sent Events: a `comment-added` event, whose data is the Comment as JSON, each time someone comments on the post. Read it with EventSource.",
+        "description": "Server-Sent Events: a `comment-added` event, whose data is the Comment as JSON, each time someone comments on the post. Read it with EventSource. The stream is public, so it leaves out comments on a draft, which only the draft's author can read through the other endpoints.",
         "operationId": "streamPostComments",
         "parameters": [
           {
@@ -2930,19 +2998,24 @@
         "type": "object",
         "properties": {
           "name": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 100
           },
           "email": {
             "type": "string",
-            "format": "email"
+            "format": "email",
+            "maxLength": 254
           },
           "password": {
             "type": "string",
-            "minLength": 8
+            "minLength": 8,
+            "maxLength": 72,
+            "description": "8 characters to 72 bytes"
           },
           "age": {
             "type": "integer",
             "minimum": 0,
+            "maximum": 150,
             "nullable": true,
             "description": "null for none"
           }
@@ -3088,7 +3161,9 @@
           },
           "newPassword": {
             "type": "string",
-            "minLength": 8
+            "minLength": 8,
+            "maxLength": 72,
+            "description": "8 characters to 72 bytes"
           },
           "confirmPassword": {
             "type": "string"
@@ -3493,11 +3568,13 @@
         "type": "object",
         "properties": {
           "name": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 100
           },
           "age": {
             "type": "integer",
             "minimum": 0,
+            "maximum": 150,
             "nullable": true,
             "description": "null for none"
           }
@@ -3508,7 +3585,8 @@
         "properties": {
           "email": {
             "type": "string",
-            "format": "email"
+            "format": "email",
+            "maxLength": 254
           },
           "currentPassword": {
             "type": "string"
@@ -3527,7 +3605,9 @@
           },
           "newPassword": {
             "type": "string",
-            "minLength": 8
+            "minLength": 8,
+            "maxLength": 72,
+            "description": "8 characters to 72 bytes"
           },
           "confirmPassword": {
             "type": "string"
@@ -3738,10 +3818,13 @@
         "type": "object",
         "properties": {
           "title": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
           },
           "body": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 20000
           },
           "published": {
             "type": "boolean"
@@ -3757,10 +3840,13 @@
         "type": "object",
         "properties": {
           "title": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
           },
           "body": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 20000
           },
           "published": {
             "type": "boolean"
@@ -3950,7 +4036,9 @@
         "type": "object",
         "properties": {
           "text": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
           },
           "postId": {
             "type": "string",
@@ -3967,7 +4055,9 @@
         "type": "object",
         "properties": {
           "text": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
           }
         }
       }

@@ -1,7 +1,8 @@
 import { ApiProperty, ApiPropertyOptional, ApiSchema } from '@nestjs/swagger'
 import { Transform } from 'class-transformer'
-import { IsBoolean, IsEnum, IsOptional, IsString } from 'class-validator'
+import { IsBoolean, IsEnum, IsOptional, IsString, MaxLength, MinLength } from 'class-validator'
 
+import { LIMITS } from '../commons/limits.constants'
 import { BoolFilter, DateTimeFilter, IntFilter, PageQuery, SearchQuery, SortOrder, StringFilter, UuidFilter } from '../commons/commons.dto'
 import { JsonQueryParam, OptionalEnum, OptionalNested, toList } from '../commons/decorators'
 
@@ -15,12 +16,15 @@ export const POST_FIELD_NAMES = { authorId: 'author' }
 
 @ApiSchema({ name: 'CreatePostInput' })
 export class CreatePostInput {
-  @ApiProperty()
+  @ApiProperty({ minLength: 1, maxLength: LIMITS.TITLE_MAX_LENGTH })
   @IsString()
+  @MinLength(1)
+  @MaxLength(LIMITS.TITLE_MAX_LENGTH)
   title: string
 
-  @ApiProperty()
+  @ApiProperty({ maxLength: LIMITS.BODY_MAX_LENGTH })
   @IsString()
+  @MaxLength(LIMITS.BODY_MAX_LENGTH)
   body: string
 
   @ApiProperty()
@@ -30,14 +34,17 @@ export class CreatePostInput {
 
 @ApiSchema({ name: 'UpdatePostInput' })
 export class UpdatePostInput {
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ minLength: 1, maxLength: LIMITS.TITLE_MAX_LENGTH })
   @IsOptional()
   @IsString()
+  @MinLength(1)
+  @MaxLength(LIMITS.TITLE_MAX_LENGTH)
   title?: string
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ maxLength: LIMITS.BODY_MAX_LENGTH })
   @IsOptional()
   @IsString()
+  @MaxLength(LIMITS.BODY_MAX_LENGTH)
   body?: string
 
   @ApiPropertyOptional()

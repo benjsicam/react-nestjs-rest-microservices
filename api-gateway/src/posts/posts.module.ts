@@ -8,13 +8,14 @@ import { PostsController } from './posts.controller'
 import { UtilsModule } from '../utils/utils.module'
 import { grpcChannelOptions } from '../grpc/client-options'
 import { ExpandModule } from '../expand/expand.module'
+import { CommentsModule } from '../comments/comments.module'
 import { CommonsModule } from '../commons/commons.module'
 import { HttpModule } from '../http/http.module'
 import { ENV } from '../commons/env.constants'
 import { POSTS_SERVICE_CLIENT, POST_PACKAGE } from './posts.constants'
 
 @Module({
-  imports: [ConfigModule, CommonsModule, HttpModule, UtilsModule, forwardRef(() => ExpandModule)],
+  imports: [ConfigModule, CommonsModule, HttpModule, UtilsModule, forwardRef(() => ExpandModule), forwardRef(() => CommentsModule)],
   controllers: [PostsController],
   providers: [
     {

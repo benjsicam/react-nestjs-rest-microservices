@@ -232,7 +232,10 @@ export interface paths {
         get: operations["getProfile"];
         put?: never;
         post?: never;
-        /** Delete the account */
+        /**
+         * Delete the account
+         * @description With everything it wrote: its posts, the comments on them and its comments. Every session ends, on every device.
+         */
         delete: operations["deleteAccount"];
         options?: never;
         head?: never;
@@ -363,14 +366,14 @@ export interface paths {
         post?: never;
         /**
          * Delete a post
-         * @description Only its author may: the post of another user is answered as not found.
+         * @description Only its author may: the post of another user is answered as not found. Its comments are deleted with it.
          */
         delete: operations["deletePost"];
         options?: never;
         head?: never;
         /**
          * Edit a post
-         * @description Only its author may. A draft that this publishes is announced on GET /posts/events.
+         * @description Only its author may. A draft that this publishes is announced on GET /posts/events. Unpublishing a post hides its comments from everyone but its author, until it is published again.
          */
         patch: operations["updatePost"];
         trace?: never;
@@ -424,7 +427,7 @@ export interface paths {
         };
         /**
          * List comments
-         * @description A page of comments, searched by text with q.
+         * @description A page of comments, searched by text with q. The comments on a draft only for the draft's author.
          */
         get: operations["getComments"];
         put?: never;
@@ -446,7 +449,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Count comments */
+        /**
+         * Count comments
+         * @description Counts the comments on a draft only for the draft's author.
+         */
         get: operations["getCommentCount"];
         put?: never;
         post?: never;
@@ -463,7 +469,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a comment */
+        /**
+         * Get a comment
+         * @description A comment on a draft only for the draft's author: anyone else gets 404.
+         */
         get: operations["getComment"];
         put?: never;
         post?: never;
@@ -488,7 +497,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List a post's comments */
+        /**
+         * List a post's comments
+         * @description The comments on a draft only for the draft's author.
+         */
         get: operations["getPostComments"];
         put?: never;
         post?: never;
@@ -507,7 +519,7 @@ export interface paths {
         };
         /**
          * Stream a post's new comments
-         * @description Server-Sent Events: a `comment-added` event, whose data is the Comment as JSON, each time someone comments on the post. Read it with EventSource.
+         * @description Server-Sent Events: a `comment-added` event, whose data is the Comment as JSON, each time someone comments on the post. Read it with EventSource. The stream is public, so it leaves out comments on a draft, which only the draft's author can read through the other endpoints.
          */
         get: operations["streamPostComments"];
         put?: never;
@@ -555,6 +567,7 @@ export interface components {
             name: string;
             /** Format: email */
             email: string;
+            /** @description 8 characters to 72 bytes */
             password: string;
             /** @description null for none */
             age?: number | null;
@@ -600,6 +613,7 @@ export interface components {
         ResetPasswordInput: {
             /** @description The token of the password reset link */
             token: string;
+            /** @description 8 characters to 72 bytes */
             newPassword: string;
             confirmPassword: string;
         };
@@ -723,6 +737,7 @@ export interface components {
         };
         UpdatePasswordInput: {
             currentPassword: string;
+            /** @description 8 characters to 72 bytes */
             newPassword: string;
             confirmPassword: string;
         };
@@ -1636,7 +1651,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Not signed in, or the session has ended (UNAUTHENTICATED) */
+            /** @description An access token cookie that is invalid or has expired: refresh the session, or send none to read as a visitor (UNAUTHENTICATED) */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1740,7 +1755,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Not signed in, or the session has ended (UNAUTHENTICATED) */
+            /** @description An access token cookie that is invalid or has expired: refresh the session, or send none to read as a visitor (UNAUTHENTICATED) */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1832,7 +1847,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Not signed in, or the session has ended (UNAUTHENTICATED) */
+            /** @description An access token cookie that is invalid or has expired: refresh the session, or send none to read as a visitor (UNAUTHENTICATED) */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2160,6 +2175,15 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description An access token cookie that is invalid or has expired: refresh the session, or send none to read as a visitor (UNAUTHENTICATED) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description An unexpected error, logged with the requestId (INTERNAL_SERVER_ERROR) */
             500: {
                 headers: {
@@ -2255,6 +2279,15 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description An access token cookie that is invalid or has expired: refresh the session, or send none to read as a visitor (UNAUTHENTICATED) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description An unexpected error, logged with the requestId (INTERNAL_SERVER_ERROR) */
             500: {
                 headers: {
@@ -2290,6 +2323,15 @@ export interface operations {
             };
             /** @description Invalid input (BAD_USER_INPUT, BAD_REQUEST) */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description An access token cookie that is invalid or has expired: refresh the session, or send none to read as a visitor (UNAUTHENTICATED) */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2483,6 +2525,15 @@ export interface operations {
             };
             /** @description Invalid input (BAD_USER_INPUT, BAD_REQUEST) */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description An access token cookie that is invalid or has expired: refresh the session, or send none to read as a visitor (UNAUTHENTICATED) */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

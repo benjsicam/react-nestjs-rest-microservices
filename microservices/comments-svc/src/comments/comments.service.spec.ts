@@ -6,7 +6,7 @@ import { RpcException } from '@nestjs/microservices'
 import { PrismaService } from '../prisma/prisma.service'
 import { EntityCache } from '../cache/entity-cache'
 import { encodeCursor } from '../commons/cursor-pagination'
-import { DELETE_BATCH_SIZE, CommentsService } from './comments.service'
+import { DELETE_BATCH_SIZE, VISIBILITY_BATCH_SIZE, CommentsService } from './comments.service'
 
 const makeRecord = (overrides: Record<string, any> = {}) => ({
   id: faker.string.uuid(),
@@ -23,6 +23,7 @@ describe('CommentsService', () => {
   let delegate: Record<string, Mock>
   let cache: { read: Mock; readMany: Mock; write: Mock }
   let service: CommentsService
+  let transaction: Mock
 
   beforeEach(() => {
     delegate = {
@@ -32,6 +33,7 @@ describe('CommentsService', () => {
       count: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
       deleteMany: vi.fn()
     }
 
@@ -42,7 +44,8 @@ describe('CommentsService', () => {
       write: vi.fn((entity: string, ids: string[], write: () => Promise<unknown>) => write())
     }
 
-    service = new CommentsService({ comment: delegate } as unknown as PrismaService, cache as unknown as EntityCache)
+    transaction = vi.fn((operations: Promise<unknown>[]) => Promise.all(operations))
+    service = new CommentsService({ comment: delegate, $transaction: transaction } as unknown as PrismaService, cache as unknown as EntityCache)
   })
 
   describe('findMany', () => {
@@ -153,6 +156,16 @@ describe('CommentsService', () => {
       expect(cache.write).toHaveBeenCalledWith('comment', [record.id], expect.any(Function))
     })
 
+    it("changes the text only: never the comment's post or author, nor its post's visibility, which is setPostVisibility's", async () => {
+      const record = makeRecord()
+      delegate.findUnique.mockResolvedValue({ id: record.id })
+      delegate.update.mockResolvedValue(record)
+
+      await service.update(record.id, { text: 'Edited', author: 'someone', post: 'another', postDraft: false, postAuthor: 'someone' })
+
+      expect(delegate.update).toHaveBeenCalledWith({ where: { id: record.id }, data: { text: 'Edited', version: { increment: 1 } } })
+    })
+
     it('throws NOT_FOUND when the record does not exist', async () => {
       delegate.findUnique.mockResolvedValue(null)
 
@@ -192,6 +205,50 @@ describe('CommentsService', () => {
     it('refuses to delete everything', async () => {
       await expect(service.deleteMany({})).rejects.toThrow('A where argument is required.')
       expect(delegate.deleteMany).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('setPostVisibility', () => {
+    const where = { post: 'p', OR: [{ postDraft: false }, { postAuthor: null }, { postAuthor: { not: 'u' } }] }
+
+    it('updates the comments that differ, keeping their updatedAt, and uncaches them', async () => {
+      const updatedAt = new Date('2026-01-02T00:00:00.000Z')
+      delegate.findMany.mockResolvedValue([{ id: 'a', updatedAt, version: 3 }])
+      delegate.updateMany.mockResolvedValue({ count: 1 })
+
+      await expect(service.setPostVisibility({ post: 'p', draft: true, author: 'u' })).resolves.toBe(1)
+      expect(delegate.findMany).toHaveBeenCalledWith({ where, select: { id: true, updatedAt: true, version: true }, take: VISIBILITY_BATCH_SIZE })
+      expect(delegate.updateMany).toHaveBeenCalledWith({ where: { id: 'a', version: 3 }, data: { postDraft: true, postAuthor: 'u', updatedAt } })
+      expect(cache.write).toHaveBeenCalledWith('comment', ['a'], expect.any(Function))
+      expect(transaction).toHaveBeenCalledTimes(1)
+    })
+
+    it('takes again a comment edited between the read and the write, so that the edit keeps its updatedAt', async () => {
+      const read = new Date('2026-01-02T00:00:00.000Z')
+      const edited = new Date('2026-01-03T00:00:00.000Z')
+      delegate.findMany.mockResolvedValueOnce([{ id: 'a', updatedAt: read, version: 3 }]).mockResolvedValueOnce([{ id: 'a', updatedAt: edited, version: 4 }])
+      delegate.updateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 })
+
+      await expect(service.setPostVisibility({ post: 'p', draft: true, author: 'u' })).resolves.toBe(1)
+      expect(delegate.updateMany).toHaveBeenLastCalledWith({ where: { id: 'a', version: 4 }, data: { postDraft: true, postAuthor: 'u', updatedAt: edited } })
+      expect(delegate.findMany).toHaveBeenCalledTimes(2)
+    })
+
+    it('updates in batches until one is not full', async () => {
+      const full = Array.from({ length: VISIBILITY_BATCH_SIZE }, (_, index) => ({ id: `id-${index}`, updatedAt: new Date(), version: 0 }))
+      delegate.findMany.mockResolvedValueOnce(full).mockResolvedValueOnce([])
+      delegate.updateMany.mockResolvedValue({ count: 1 })
+
+      await expect(service.setPostVisibility({ post: 'p', draft: false, author: 'u' })).resolves.toBe(VISIBILITY_BATCH_SIZE)
+      expect(delegate.findMany).toHaveBeenCalledTimes(2)
+      expect(delegate.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { ...where, OR: [{ postDraft: true }, ...where.OR.slice(1)] } }))
+    })
+
+    it('changes nothing when every comment already matches', async () => {
+      delegate.findMany.mockResolvedValue([])
+
+      await expect(service.setPostVisibility({ post: 'p', draft: true, author: 'u' })).resolves.toBe(0)
+      expect(transaction).not.toHaveBeenCalled()
     })
   })
 })

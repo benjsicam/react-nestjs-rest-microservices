@@ -4,7 +4,7 @@ import { Prisma } from '../generated/prisma/client'
 import { PrismaService } from '../prisma/prisma.service'
 import { EntityCache } from '../cache/entity-cache'
 import { idLookup, idLookupConnection } from '../cache/id-lookup'
-import { ICommentsService } from './comments.interface'
+import { ICommentsService, IPostVisibility } from './comments.interface'
 import { IConnection } from '../commons/cursor-pagination.interface'
 import { IFindFirstArgs, IFindManyArgs, IWhereArgs } from '../commons/query-args.interface'
 import { paginate } from '../commons/cursor-pagination'
@@ -14,14 +14,23 @@ import { serialize } from '../commons/serialize'
 
 import { CommentDto } from './comment.dto'
 
-const WRITABLE_FIELDS = ['text', 'author', 'post'] as const
+const CREATE_FIELDS = ['text', 'author', 'post', 'postDraft', 'postAuthor'] as const
+
+/**
+ * What an update changes: the text, as its author edits it. A comment stays on its post and with its author, and its
+ * post's visibility is setPostVisibility's to change, for every comment of the post at once.
+ */
+const UPDATE_FIELDS = ['text'] as const
 
 const ENTITY = 'comment'
 
 /** How many records deleteMany looks up, uncaches and deletes at a time. */
 export const DELETE_BATCH_SIZE = 1000
 
-const pickWritable = (data: CommentDto): Record<string, any> => Object.fromEntries(WRITABLE_FIELDS.filter((field) => data[field] !== undefined).map((field) => [field, data[field]]))
+/** How many records setPostVisibility looks up, uncaches and updates at a time. */
+export const VISIBILITY_BATCH_SIZE = 500
+
+const pick = (data: CommentDto, fields: readonly (keyof CommentDto)[]): Record<string, any> => Object.fromEntries(fields.filter((field) => data[field] !== undefined).map((field) => [field, data[field]]))
 
 @Injectable()
 export class CommentsService implements ICommentsService {
@@ -60,7 +69,7 @@ export class CommentsService implements ICommentsService {
   }
 
   async create(comment: CommentDto): Promise<CommentDto> {
-    return serialize(await this.prisma.comment.create({ data: pickWritable(comment) as Prisma.CommentCreateInput }))
+    return serialize(await this.prisma.comment.create({ data: pick(comment, CREATE_FIELDS) as Prisma.CommentCreateInput }))
   }
 
   async update(id: string, comment: CommentDto): Promise<CommentDto> {
@@ -72,7 +81,7 @@ export class CommentsService implements ICommentsService {
       await this.cache.write(ENTITY, [id], () =>
         this.prisma.comment.update({
           where: { id },
-          data: { ...pickWritable(comment), version: { increment: 1 } }
+          data: { ...pick(comment, UPDATE_FIELDS), version: { increment: 1 } }
         })
       )
     )
@@ -96,6 +105,37 @@ export class CommentsService implements ICommentsService {
       deleted += count
 
       if (ids.length < DELETE_BATCH_SIZE) return deleted
+    }
+  }
+
+  /**
+   * Records, on every comment of a post, whether the post is a draft and who wrote it. In batches, each uncaching the
+   * records it changes; a changed comment no longer matches, so that the loop ends once none is left. Each comment
+   * keeps its updatedAt, which Prisma would otherwise move: the comment itself has not changed. Each is written only
+   * if its version is still the one read, so that an edit in between keeps its updatedAt; such a comment still
+   * differs, and the next batch takes it again.
+   */
+  async setPostVisibility({ post, draft, author }: IPostVisibility): Promise<number> {
+    const where: Prisma.CommentWhereInput = { post, OR: [{ postDraft: !draft }, { postAuthor: null }, { postAuthor: { not: author } }] }
+
+    let updated = 0
+
+    for (;;) {
+      const records = await this.prisma.comment.findMany({ where, select: { id: true, updatedAt: true, version: true }, take: VISIBILITY_BATCH_SIZE })
+
+      if (records.length === 0) return updated
+
+      const results = await this.cache.write(
+        ENTITY,
+        records.map(({ id }) => id),
+        () => this.prisma.$transaction(records.map(({ id, updatedAt, version }) => this.prisma.comment.updateMany({ where: { id, version }, data: { postDraft: draft, postAuthor: author, updatedAt } })))
+      )
+
+      const changed = results.reduce((sum, { count }) => sum + count, 0)
+
+      updated += changed
+
+      if (records.length < VISIBILITY_BATCH_SIZE && changed === records.length) return updated
     }
   }
 }

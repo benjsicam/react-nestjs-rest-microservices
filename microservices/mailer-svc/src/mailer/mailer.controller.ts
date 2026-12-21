@@ -9,6 +9,7 @@ import { TEMPLATES, isSingleAddress, templateContext } from './templates'
 import { MAILER_SERVICE, SEND_METHOD } from './mailer.constants'
 import { ERROR_MESSAGES } from '../commons/error-messages'
 import { withSpan } from '../tracing/tracing'
+import { addressRedactedError } from './redact'
 
 /** The span of sending a mail over SMTP, and its attribute naming the template (never the address or the data). */
 export const SEND_MAIL_SPAN = 'smtp send'
@@ -43,7 +44,16 @@ export class MailerController {
 
     if ('invalid' in result) throw invalidArgument(ERROR_MESSAGES.INVALID_FIELD(result.invalid))
 
-    await withSpan(SEND_MAIL_SPAN, { [ATTR_MAIL_TEMPLATE]: template }, () => this.service.sendMail({ to, subject, template, context: { ...result.context, subject } }), SpanKind.CLIENT)
+    // A failure is recorded on the span, and logged, without the addresses the mail server quoted
+    await withSpan(
+      SEND_MAIL_SPAN,
+      { [ATTR_MAIL_TEMPLATE]: template },
+      () =>
+        this.service.sendMail({ to, subject, template, text: TEMPLATES[template].text(result.context), context: { ...result.context, subject } }).catch((error: unknown) => {
+          throw addressRedactedError(error, to)
+        }),
+      SpanKind.CLIENT
+    )
 
     return { isSent: true }
   }

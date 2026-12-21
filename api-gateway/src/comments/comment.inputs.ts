@@ -1,7 +1,8 @@
 import { ApiProperty, ApiPropertyOptional, ApiSchema } from '@nestjs/swagger'
 import { Transform } from 'class-transformer'
-import { IsEnum, IsOptional, IsString, IsUUID } from 'class-validator'
+import { IsEnum, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator'
 
+import { LIMITS } from '../commons/limits.constants'
 import { DateTimeFilter, IntFilter, PageQuery, SearchQuery, SortOrder, StringFilter, UuidFilter } from '../commons/commons.dto'
 import { JsonQueryParam, OptionalEnum, OptionalNested, toList } from '../commons/decorators'
 
@@ -16,8 +17,10 @@ export const COMMENT_FIELD_NAMES = { authorId: 'author', postId: 'post' }
 
 @ApiSchema({ name: 'CreateCommentInput' })
 export class CreateCommentInput {
-  @ApiProperty()
+  @ApiProperty({ minLength: 1, maxLength: LIMITS.COMMENT_MAX_LENGTH })
   @IsString()
+  @MinLength(1)
+  @MaxLength(LIMITS.COMMENT_MAX_LENGTH)
   text: string
 
   @ApiProperty({ format: 'uuid', description: 'The post to comment on' })
@@ -27,9 +30,11 @@ export class CreateCommentInput {
 
 @ApiSchema({ name: 'UpdateCommentInput' })
 export class UpdateCommentInput {
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ minLength: 1, maxLength: LIMITS.COMMENT_MAX_LENGTH })
   @IsOptional()
   @IsString()
+  @MinLength(1)
+  @MaxLength(LIMITS.COMMENT_MAX_LENGTH)
   text?: string
 }
 

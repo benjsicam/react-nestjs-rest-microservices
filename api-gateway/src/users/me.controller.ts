@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Inject, OnModuleIn
 import { ClientGrpcProxy } from '@nestjs/microservices'
 import { ApiNoContentResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger'
 import { FastifyReply } from 'fastify'
+import { PinoLogger } from 'nestjs-pino'
 import { lastValueFrom } from 'rxjs'
 
 import { IUsersService } from './users.interface'
@@ -19,6 +20,10 @@ import { RateLimiter } from '../auth/rate-limiter'
 import { CurrentUser } from '../auth/user.decorator'
 import { Mailer } from '../mailer/mailer'
 import { USERS_SERVICE_CLIENT, USERS_SERVICE } from './users.constants'
+import { ICommentsService } from '../comments/comments.interface'
+import { COMMENTS_SERVICE, COMMENTS_SERVICE_CLIENT } from '../comments/comments.constants'
+import { IPostsService } from '../posts/posts.interface'
+import { POSTS_SERVICE, POSTS_SERVICE_CLIENT } from '../posts/posts.constants'
 
 /** The signed-in user's account. */
 @ApiTags('me')
@@ -30,6 +35,12 @@ export class MeController implements OnModuleInit {
     @Inject(USERS_SERVICE_CLIENT)
     private readonly usersServiceClient: ClientGrpcProxy,
 
+    @Inject(POSTS_SERVICE_CLIENT)
+    private readonly postsServiceClient: ClientGrpcProxy,
+
+    @Inject(COMMENTS_SERVICE_CLIENT)
+    private readonly commentsServiceClient: ClientGrpcProxy,
+
     private readonly passwordUtils: PasswordUtils,
 
     private readonly authService: AuthService,
@@ -40,13 +51,23 @@ export class MeController implements OnModuleInit {
 
     private readonly passwordResets: PasswordResets,
 
-    private readonly mailer: Mailer
-  ) {}
+    private readonly mailer: Mailer,
+
+    private readonly logger: PinoLogger
+  ) {
+    logger.setContext(MeController.name)
+  }
 
   private usersService: IUsersService
 
+  private postsService: IPostsService
+
+  private commentsService: ICommentsService
+
   onModuleInit(): void {
     this.usersService = this.usersServiceClient.getService<IUsersService>(USERS_SERVICE)
+    this.postsService = this.postsServiceClient.getService<IPostsService>(POSTS_SERVICE)
+    this.commentsService = this.commentsServiceClient.getService<ICommentsService>(COMMENTS_SERVICE)
   }
 
   @Get()
@@ -164,17 +185,22 @@ export class MeController implements OnModuleInit {
 
   @Delete()
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Delete the account' })
+  @ApiOperation({ summary: 'Delete the account', description: 'With everything it wrote: its posts, the comments on them and its comments. Every session ends, on every device.' })
   @ApiNoContentResponse()
   @ApiErrors(401)
-  async deleteAccount(@CurrentUser() user: User): Promise<void> {
-    await lastValueFrom(
-      this.usersService.deleteMany({
-        where: JSON.stringify({
-          id: user.id
-        })
-      })
-    )
+  async deleteAccount(@CurrentUser() user: User, @Res({ passthrough: true }) res: FastifyReply): Promise<void> {
+    // Each step can run again, and the account goes last, so that a failure part way leaves it in place for a retry
+    for (const where of [{ postAuthor: user.id }, { author: user.id }]) {
+      await lastValueFrom(this.commentsService.deleteMany({ where: JSON.stringify(where) }))
+    }
+
+    await lastValueFrom(this.postsService.deleteMany({ where: JSON.stringify({ author: user.id }) }))
+    await lastValueFrom(this.usersService.deleteMany({ where: JSON.stringify({ id: user.id }) }))
+
+    // The account is gone by then: the cookies are cleared, and its sessions revoked, whatever happens
+    this.authCookies.clear(res)
+
+    await this.authService.revokeSessions(user.id).catch((error: unknown) => this.logger.error({ err: error }, 'Failed to revoke the sessions of a deleted account'))
   }
 
   /**
