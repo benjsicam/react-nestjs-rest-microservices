@@ -33,6 +33,9 @@ export class CommentVisibilityBackfill implements OnModuleInit, OnApplicationBoo
 
   private stopped = false
 
+  /** The posts brought in line by every attempt: those of an attempt that failed are done, and not looked at again. */
+  private readonly done = new Set<string>()
+
   constructor(
     @Inject(COMMENTS_SERVICE_CLIENT)
     private readonly commentsServiceClient: ClientGrpcProxy,
@@ -63,9 +66,9 @@ export class CommentVisibilityBackfill implements OnModuleInit, OnApplicationBoo
   /** Runs, and again later if a service fails, until it is done or the gateway stops. */
   async attempt(): Promise<void> {
     try {
-      const posts = await this.run()
+      await this.run(this.done)
 
-      if (posts > 0) this.logger.info({ posts }, 'Brought older comments in line with their posts')
+      if (this.done.size > 0 && !this.stopped) this.logger.info({ posts: this.done.size }, 'Brought older comments in line with their posts')
     } catch (error) {
       if (this.stopped) return
 
@@ -75,43 +78,68 @@ export class CommentVisibilityBackfill implements OnModuleInit, OnApplicationBoo
     }
   }
 
-  /** Brings every comment without a postAuthor in line with its post; how many posts it took. */
-  async run(): Promise<number> {
-    const done = new Set<string>()
+  /**
+   * Brings every comment without a postAuthor in line with its post, until the gateway stops; how many posts it took.
+   * It goes through those comments by id, each page after the last id of the one before: a cursor would not do, as the
+   * comments of a page leave the filter once they are brought in line (a cursor whose record is gone gives an empty
+   * page), and reading the first page again would never get past comments that stay without their post author.
+   */
+  async run(done = new Set<string>()): Promise<number> {
+    let last: string | undefined
 
-    for (;;) {
-      const { edges = [] } = await lastValueFrom(this.commentsService.findMany({ where: JSON.stringify({ postAuthor: null }), select: ['id', 'post'], take: BACKFILL_PAGE_SIZE }))
-      const posts = [...new Set(edges.map(({ node }) => node.post))].filter((post) => !done.has(post))
-
-      if (posts.length === 0) {
-        // Comments that a post done already did not take: never expected, and looked at again at the next start
-        if (edges.length > 0) this.logger.warn({ comments: edges.map(({ node }) => node.id) }, 'Comments stay without their post author')
-
-        return done.size
-      }
+    while (!this.stopped) {
+      const where = { postAuthor: null, ...(last === undefined ? {} : { id: { gt: last } }) }
+      const { edges = [] } = await lastValueFrom(
+        this.commentsService.findMany({ where: JSON.stringify(where), orderBy: JSON.stringify([{ id: 'asc' }]), select: ['id', 'post'], take: BACKFILL_PAGE_SIZE })
+      )
+      // A comment on no post (the column allows it, though the gateway never writes one) has no post to follow
+      const posts = [...new Set(edges.map(({ node }) => node.post))].filter((post): post is string => !!post)
 
       for (const post of posts) {
-        done.add(post)
+        if (this.stopped) break
+
         await this.bringInLine(post)
+        done.add(post)
       }
+
+      if (edges.length < BACKFILL_PAGE_SIZE) break
+
+      last = edges[edges.length - 1].node.id
     }
+
+    return done.size
   }
 
-  /** Records on every comment of a post whether it is a draft and who wrote it, or deletes them if it is gone. */
+  /**
+   * Records on every comment of a post whether it is a draft and who wrote it, or deletes them if the post is gone. It
+   * reads the post again after each write, and writes again until what it wrote is what the post still is: a publish
+   * or unpublish between its read and its write would otherwise be undone by the write, the comments of a draft shown
+   * to everyone. Each one writes the comments' visibility after changing the post, so that a write of the backfill that
+   * comes later reads the post as it is.
+   */
   private async bringInLine(id: string): Promise<void> {
-    let post
+    let written: { draft: boolean; author: string } | undefined
 
-    try {
-      post = await lastValueFrom(this.postsService.findUnique({ id }))
-    } catch (error) {
-      if (!isNotFound(error)) throw error
+    for (;;) {
+      let post
 
-      // Left by a post deleted before deleting a post took its comments with it
-      await lastValueFrom(this.commentsService.deleteMany({ where: JSON.stringify({ post: id }) }))
+      try {
+        post = await lastValueFrom(this.postsService.findUnique({ id }))
+      } catch (error) {
+        if (!isNotFound(error)) throw error
 
-      return
+        // Left by a post deleted before deleting a post took its comments with it
+        await lastValueFrom(this.commentsService.deleteMany({ where: JSON.stringify({ post: id }) }))
+
+        return
+      }
+
+      const visibility = { draft: !post.published, author: post.author }
+
+      if (written?.draft === visibility.draft && written.author === visibility.author) return
+
+      await lastValueFrom(this.commentsService.setPostVisibility({ post: id, ...visibility }))
+      written = visibility
     }
-
-    await lastValueFrom(this.commentsService.setPostVisibility({ post: id, draft: !post.published, author: post.author }))
   }
 }

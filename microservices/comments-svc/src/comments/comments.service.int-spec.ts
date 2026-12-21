@@ -103,6 +103,20 @@ describe('CommentsService (PostgreSQL, Redis)', () => {
     expect(await service.count({ where: { postDraft: false } })).toBe(5)
   })
 
+  it("finds the comments without a post author in pages by id, each after the last id of the one before, as the gateway's backfill does", async () => {
+    const ids = (page) => page.edges.map(({ node }) => node.id)
+    const all = (await prisma.comment.findMany({ orderBy: { id: 'asc' } })).map(({ id }) => id)
+
+    const first = await service.findMany({ where: { postAuthor: null }, orderBy: [{ id: 'asc' }], take: 3 })
+    expect(ids(first)).toEqual(all.slice(0, 3))
+
+    const second = await service.findMany({ where: { postAuthor: null, id: { gt: all[2] } }, orderBy: [{ id: 'asc' }], take: 3 })
+    expect(ids(second)).toEqual(all.slice(3))
+
+    await service.setPostVisibility({ post, draft: false, author })
+    await expect(service.count({ where: { postAuthor: null } })).resolves.toBe(1)
+  })
+
   it('caches a comment by id', async () => {
     const { id } = await service.findFirst({ where: { text: 'first' } })
 

@@ -6,7 +6,8 @@ import { USER_METADATA_KEY } from '../grpc/client-options'
 
 /**
  * In-memory stand-ins for the gRPC microservices, used by the gateway's end-to-end tests.
- * They understand just enough of Prisma's where input (equality, `equals`, `in`, `contains`, `AND` and `OR`) to exercise the controllers.
+ * They understand just enough of Prisma's where input (equality, `equals`, `in`, `contains`, `gt`, `AND` and `OR`) and
+ * orderBy input (one field) to exercise the controllers.
  */
 
 type Row = Record<string, any>
@@ -20,12 +21,14 @@ const fieldMatches = (value: unknown, filter: unknown): boolean => {
 
   if (filter === null || typeof filter !== 'object') return value === filter
 
-  const { equals, in: within, contains, mode } = filter as Row
+  const { equals, in: within, contains, gt, mode } = filter as Row
   const normalize = (text: unknown): string => (mode === 'insensitive' ? String(text ?? '').toLowerCase() : String(text ?? ''))
 
   if (within !== undefined) return within.includes(value)
 
   if (contains !== undefined) return normalize(value).includes(normalize(contains))
+
+  if (gt !== undefined) return value !== undefined && value !== null && String(value) > String(gt)
 
   return value === equals
 }
@@ -41,6 +44,19 @@ const matches = (row: Row, where: Row = {}): boolean =>
 
 const parse = (where?: string): Row => (where ? JSON.parse(where) : {})
 
+/** The rows in the order of the first field of an orderBy input, or as they are. */
+const sorted = (rows: Row[], orderBy?: string): Row[] => {
+  const parsed = orderBy ? (JSON.parse(orderBy) as Row | Row[]) : undefined
+  const [first] = Array.isArray(parsed) ? parsed : [parsed]
+
+  if (!first) return rows
+
+  const [[field, direction]] = Object.entries(first)
+  const sign = direction === 'desc' ? -1 : 1
+
+  return [...rows].sort((a, b) => sign * String(a[field]).localeCompare(String(b[field])))
+}
+
 export class FakeService {
   readonly rows: Row[] = []
 
@@ -54,7 +70,10 @@ export class FakeService {
   }
 
   private page(query: Row): Row {
-    const rows = this.rows.filter((row) => matches(row, parse(query.where)))
+    const rows = sorted(
+      this.rows.filter((row) => matches(row, parse(query.where))),
+      query.orderBy
+    )
     const edges = rows.slice(0, query.take || rows.length).map((node) => ({ node, cursor: node.id }))
 
     return {
