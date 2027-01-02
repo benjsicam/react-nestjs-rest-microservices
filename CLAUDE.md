@@ -1,6 +1,6 @@
 # NestJS REST microservices blog
 
-NestJS 11 on Fastify (api-gateway) and NestJS gRPC microservices (users, posts, comments, search, mailer), Prisma and PostgreSQL behind PgBouncer, Redis, OpenSearch, a React web app. The API is REST (OpenAPI).
+NestJS 12 on Fastify (api-gateway) and NestJS gRPC microservices (users, posts, comments, search, mailer), Prisma and PostgreSQL behind PgBouncer, Redis, OpenSearch, a React web app. The API is REST (OpenAPI).
 
 This repository is one of four implementations of the same blog, with `react-nestjs-graphql-microservices`, `react-golang-rest-microservices` and `react-golang-graphql-microservices`. They keep the same behaviour,
 limits and conventions, listed below. When you change one of them here, make the same change in the other three, or say why not.
@@ -122,6 +122,8 @@ The gateway refuses a longer value with `BAD_USER_INPUT`, and the web app's form
 ### Code
 
 - Comments say why, in full sentences; names say what.
+- Type checks run TypeScript 7 (`@typescript/native`), named by its path as TypeScript 6 installs a `tsc` too. `typescript`
+  is TypeScript 6's API (`@typescript/typescript6`), which typescript-eslint and the code generators still need.
 - Every bug fix comes with a test that fails without it; new behaviour comes with tests at the level that shows it works
   (unit, integration or end to end).
 - Generated files (gRPC code, OpenAPI or GraphQL schema, the web app's API types, proto docs) are committed and

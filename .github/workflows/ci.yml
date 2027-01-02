@@ -45,7 +45,7 @@ jobs:
       # Integration tests query through PgBouncer in transaction mode, as in
       # docker-compose and Kubernetes; migrations go to Postgres directly.
       pgbouncer:
-        image: edoburu/pgbouncer:v1.26.1-p0
+        image: edoburu/pgbouncer:v1.26.2-p0
         env:
           DB_HOST: postgres
           DB_USER: postgres
