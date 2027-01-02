@@ -111,12 +111,20 @@ jobs:
       - name: Unit tests with coverage
         run: npm run test:coverage
 
+      # Fails when contract.prisma changed without `npm run prisma:emit`; the next step fails without a migration to it
+      - name: Prisma contract is current
+        if: hashFiles(format('{0}/prisma/contract.prisma', matrix.package)) != ''
+        run: |
+          npm run prisma:emit
+          git diff --exit-code -- src/prisma
+          npx prisma migration check
+
       - name: Apply database migrations
-        if: hashFiles(format('{0}/prisma/schema.prisma', matrix.package)) != ''
+        if: hashFiles(format('{0}/prisma/contract.prisma', matrix.package)) != ''
         run: npm run prisma:migrate
 
       - name: Integration tests (PostgreSQL)
-        if: hashFiles(format('{0}/prisma/schema.prisma', matrix.package)) != ''
+        if: hashFiles(format('{0}/prisma/contract.prisma', matrix.package)) != ''
         run: npm run test:integration
 
       # search-svc against a real OpenSearch, started here rather than as a service of the job, so that the other

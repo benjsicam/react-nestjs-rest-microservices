@@ -3,8 +3,8 @@ export interface Iid {
 }
 
 /**
- * The `commons.Query` message: Prisma query arguments as they travel over gRPC.
- * `where` and `orderBy` are JSON-encoded Prisma inputs, for example
+ * The `commons.Query` message: query arguments as they travel over gRPC.
+ * `where` and `orderBy` are JSON (see prisma/conditions.ts), for example
  * `{"name":{"contains":"jane","mode":"insensitive"}}` and `[{"createdAt":"desc"}]`.
  */
 export interface IQuery {

@@ -1,4 +1,4 @@
-import { Comment } from '../generated/prisma/client'
+import { Comment } from '../prisma/client'
 import { PrismaService } from '../prisma/prisma.service'
 import { SearchSource } from './search-feed'
 

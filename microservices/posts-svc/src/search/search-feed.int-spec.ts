@@ -11,6 +11,10 @@ describe('SearchFeed of posts (PostgreSQL)', () => {
   let feed: SearchFeed<unknown>
 
   const queued = async () => (await feed.listChanges()).map(({ id, document }) => ({ id, document }))
+  const clear = async () => {
+    await prisma.post.deleteMany({ where: { id: { not: null } } })
+    await prisma.client.orm.public.SearchOutbox.where((change) => change.seq.isNotNull()).deleteAndCount()
+  }
   const ackAll = async () => feed.ackChanges((await feed.listChanges()).map(({ sequence }) => sequence))
 
   beforeAll(async () => {
@@ -20,39 +24,37 @@ describe('SearchFeed of posts (PostgreSQL)', () => {
   })
 
   beforeEach(async () => {
-    await prisma.post.deleteMany()
-    await prisma.searchOutbox.deleteMany()
+    await clear()
   })
 
   afterAll(async () => {
-    await prisma.post.deleteMany()
-    await prisma.searchOutbox.deleteMany()
+    await clear()
     await prisma.onModuleDestroy()
   })
 
   it('queues a new post with the post as it is now', async () => {
     const author = randomUUID()
-    const { id, createdAt } = await prisma.post.create({ data: { title: 'Hello', body: 'Words', published: false, author } })
+    const { id, createdAt } = await prisma.post.create({ title: 'Hello', body: 'Words', published: false, author })
 
     expect(await queued()).toEqual([{ id, document: { type: 'RECORD_TYPE_POST', id, author, createdAt: createdAt.toISOString(), draft: true, owner: author, title: 'Hello', body: 'Words' } }])
   })
 
   it('queues a change to what the index keeps, and only that', async () => {
-    const { id } = await prisma.post.create({ data: { title: 'Before', body: 'b', published: false, author: randomUUID() } })
+    const { id } = await prisma.post.create({ title: 'Before', body: 'b', published: false, author: randomUUID() })
     await ackAll()
 
-    await prisma.post.update({ where: { id }, data: { version: { increment: 1 } } })
+    await prisma.post.update(id, {})
     expect(await queued()).toEqual([])
 
-    await prisma.post.update({ where: { id }, data: { published: true } })
+    await prisma.post.update(id, { published: true })
     expect(await queued()).toEqual([{ id, document: expect.objectContaining({ title: 'Before', draft: false }) }])
   })
 
   it('queues a deleted post, without a document, and takes off the queue the changes acknowledged', async () => {
-    const { id } = await prisma.post.create({ data: { title: 'Gone soon', published: true, author: randomUUID() } })
+    const { id } = await prisma.post.create({ title: 'Gone soon', published: true, author: randomUUID() })
     await ackAll()
 
-    await prisma.post.delete({ where: { id } })
+    await prisma.post.deleteMany({ where: { id } })
     const [change] = await feed.listChanges()
 
     expect(change).toMatchObject({ id, document: undefined })
@@ -62,7 +64,7 @@ describe('SearchFeed of posts (PostgreSQL)', () => {
   })
 
   it('queues every post for a reindex, and returns the last sequence it queued', async () => {
-    for (const title of ['one', 'two']) await prisma.post.create({ data: { title, published: true, author: randomUUID() } })
+    for (const title of ['one', 'two']) await prisma.post.create({ title, published: true, author: randomUUID() })
     await ackAll()
 
     const last = await feed.queueReindex()

@@ -6,7 +6,6 @@ import { PinoInstrumentation } from '@opentelemetry/instrumentation-pino'
 import { containerDetector } from '@opentelemetry/resource-detector-container'
 import { defaultResource, envDetector, hostDetector, osDetector, processDetector, resourceFromAttributes, serviceInstanceIdDetector } from '@opentelemetry/resources'
 import { NodeSDK } from '@opentelemetry/sdk-node'
-import { PrismaInstrumentation } from '@prisma/instrumentation'
 
 import { SERVICE_NAME } from '../commons/service.constants'
 import { applyOtelDefaults, ATTR_REQUEST_ID, configuredSampler, Env, isTracingDisabled, ProbeFilterSampler, resourceAttributes } from './tracing.options'
@@ -18,24 +17,12 @@ let sdk: NodeSDK | undefined
 let flushing: Promise<void> | undefined
 
 /**
- * Prisma's spans that add nothing to a trace: its startup connection, its own work (serializing, compiling the query),
- * and its db_query, which the pg instrumentation's span of the same query already shows, with the server's address.
- */
-export const IGNORED_PRISMA_SPANS = ['prisma:client:connect', 'prisma:client:serialize', 'prisma:client:compile', 'prisma:client:db_query']
-
-/**
  * What is traced: the gRPC calls the service serves, in the trace of the caller that the call's metadata names (W3C
- * traceparent); the Prisma operations they make ("User.create"), and the SQL queries those send (without their
- * parameters); and the read cache's Redis commands. Database and Redis work outside a call (connecting, the pool) is
- * not traced. Its log lines get the trace_id and span_id of the span they are written in.
+ * traceparent); the SQL queries they send (without their parameters); and the read cache's Redis commands. Database and
+ * Redis work outside a call (connecting, the pool) is not traced. Its log lines get the trace_id and span_id of the
+ * span they are written in.
  */
-export const instrumentations = () => [
-  new GrpcInstrumentation(),
-  new PrismaInstrumentation({ ignoreSpanTypes: IGNORED_PRISMA_SPANS }),
-  new PgInstrumentation({ requireParentSpan: true, ignoreConnectSpans: true }),
-  new IORedisInstrumentation({ requireParentSpan: true }),
-  new PinoInstrumentation({ disableLogSending: true })
-]
+export const instrumentations = () => [new GrpcInstrumentation(), new PgInstrumentation({ requireParentSpan: true, ignoreConnectSpans: true }), new IORedisInstrumentation({ requireParentSpan: true }), new PinoInstrumentation({ disableLogSending: true })]
 
 /**
  * Starts the OpenTelemetry SDK, unless OTEL_SDK_DISABLED is true: spans go in batches to the OTLP endpoint of the

@@ -1,6 +1,6 @@
 # PgBouncer settings shared by the per-domain poolers below. Transaction pooling lets
 # many client connections share a few Postgres server connections; Prisma's pg driver
-# adapter works with it as-is. Migrations bypass the pooler (DB_DIRECT_HOST).
+# works with it as-is. Migrations bypass the pooler (DB_DIRECT_HOST).
 x-pgbouncer: &pgbouncer
   image: "edoburu/pgbouncer:v1.26.2-p0"
   expose:
@@ -61,7 +61,7 @@ services:
       NODE_ENV: "test"
       GRPC_HOST: "0.0.0.0"
       GRPC_PORT: "50051"
-      # Queries go through PgBouncer; `prisma migrate deploy` connects to Postgres directly.
+      # Queries go through PgBouncer; the migrations connect to Postgres directly.
       DB_HOST: "comments-pgbouncer"
       DB_PORT: "5432"
       DB_DIRECT_HOST: "comments-db"
@@ -107,7 +107,7 @@ services:
       NODE_ENV: "test"
       GRPC_HOST: "0.0.0.0"
       GRPC_PORT: "50051"
-      # Queries go through PgBouncer; `prisma migrate deploy` connects to Postgres directly.
+      # Queries go through PgBouncer; the migrations connect to Postgres directly.
       DB_HOST: "posts-pgbouncer"
       DB_PORT: "5432"
       DB_DIRECT_HOST: "posts-db"
@@ -153,7 +153,7 @@ services:
       NODE_ENV: "test"
       GRPC_HOST: "0.0.0.0"
       GRPC_PORT: "50051"
-      # Queries go through PgBouncer; `prisma migrate deploy` connects to Postgres directly.
+      # Queries go through PgBouncer; the migrations connect to Postgres directly.
       DB_HOST: "users-pgbouncer"
       DB_PORT: "5432"
       DB_DIRECT_HOST: "users-db"

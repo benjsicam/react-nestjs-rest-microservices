@@ -5,7 +5,7 @@ import { ERROR_MESSAGES } from './error-messages'
 export const DEFAULT_PAGE_SIZE = 25
 
 /**
- * The subset of a Prisma model delegate that cursor pagination needs.
+ * The part of a RecordStore that cursor pagination needs.
  */
 export interface IPaginationDelegate<T> {
   findMany(args: Record<string, any>): Promise<T[]>
@@ -44,7 +44,7 @@ export function decodeCursor(cursor: string): string {
 }
 
 /**
- * Relay-style cursor pagination on top of Prisma's native cursors.
+ * Relay-style cursor pagination.
  *
  * Results are always ordered by the requested fields and then by `id`, so the
  * order is stable and the cursor (the record id) is unique. One extra record
@@ -66,12 +66,12 @@ export async function paginate<T extends { id: string }>(delegate: IPaginationDe
   let hasPreviousPage = false
 
   if (after) {
-    records = await delegate.findMany({ ...query, cursor: { id: decodeCursor(after) }, skip: 1, take: take + 1 })
+    records = await delegate.findMany({ ...query, after: decodeCursor(after), take: take + 1 })
     hasPreviousPage = true
     hasNextPage = records.length > take
     records = records.slice(0, take)
   } else if (before) {
-    records = await delegate.findMany({ ...query, cursor: { id: decodeCursor(before) }, skip: 1, take: -(take + 1) })
+    records = await delegate.findMany({ ...query, before: decodeCursor(before), take: take + 1 })
     hasNextPage = true
     hasPreviousPage = records.length > take
     records = records.slice(Math.max(records.length - take, 0))

@@ -11,6 +11,10 @@ describe('SearchFeed of comments (PostgreSQL)', () => {
   let feed: SearchFeed<unknown>
 
   const queued = async () => (await feed.listChanges()).map(({ id, document }) => ({ id, document }))
+  const clear = async () => {
+    await prisma.comment.deleteMany({ where: { id: { not: null } } })
+    await prisma.client.orm.public.SearchOutbox.where((change) => change.seq.isNotNull()).deleteAndCount()
+  }
   const ackAll = async () => feed.ackChanges((await feed.listChanges()).map(({ sequence }) => sequence))
 
   beforeAll(async () => {
@@ -20,27 +24,25 @@ describe('SearchFeed of comments (PostgreSQL)', () => {
   })
 
   beforeEach(async () => {
-    await prisma.comment.deleteMany()
-    await prisma.searchOutbox.deleteMany()
+    await clear()
   })
 
   afterAll(async () => {
-    await prisma.comment.deleteMany()
-    await prisma.searchOutbox.deleteMany()
+    await clear()
     await prisma.onModuleDestroy()
   })
 
   it('queues a new comment, in its own transaction, with the comment as it is now', async () => {
     const [author, post, owner] = [randomUUID(), randomUUID(), randomUUID()]
-    const { id, createdAt } = await prisma.comment.create({ data: { text: 'First words', author, post, postDraft: true, postAuthor: owner } })
+    const { id, createdAt } = await prisma.comment.create({ text: 'First words', author, post, postDraft: true, postAuthor: owner })
 
     expect(await queued()).toEqual([{ id, document: { type: 'RECORD_TYPE_COMMENT', id, author, post, createdAt: createdAt.toISOString(), draft: true, owner, text: 'First words' } }])
   })
 
   it('queues nothing for a transaction that rolls back', async () => {
     await expect(
-      prisma.$transaction(async (tx) => {
-        await tx.comment.create({ data: { text: 'Never', author: randomUUID(), post: randomUUID() } })
+      prisma.transaction(async (comments) => {
+        await comments.create({ text: 'Never', author: randomUUID(), post: randomUUID() })
         throw new Error('rolled back')
       })
     ).rejects.toThrow('rolled back')
@@ -49,13 +51,13 @@ describe('SearchFeed of comments (PostgreSQL)', () => {
   })
 
   it('queues a change to what the index keeps, and only that', async () => {
-    const { id } = await prisma.comment.create({ data: { text: 'Before', author: randomUUID(), post: randomUUID() } })
+    const { id } = await prisma.comment.create({ text: 'Before', author: randomUUID(), post: randomUUID() })
     await ackAll()
 
-    await prisma.comment.update({ where: { id }, data: { version: { increment: 1 } } })
+    await prisma.comment.update(id, {})
     expect(await queued()).toEqual([])
 
-    await prisma.comment.update({ where: { id }, data: { text: 'After' } })
+    await prisma.comment.update(id, { text: 'After' })
     await prisma.comment.updateMany({ where: { id }, data: { postDraft: true } })
     expect(await queued()).toEqual([
       { id, document: expect.objectContaining({ text: 'After', draft: true }) },
@@ -64,16 +66,16 @@ describe('SearchFeed of comments (PostgreSQL)', () => {
   })
 
   it('queues a deleted comment, without a document', async () => {
-    const { id } = await prisma.comment.create({ data: { text: 'Gone soon', author: randomUUID(), post: randomUUID() } })
+    const { id } = await prisma.comment.create({ text: 'Gone soon', author: randomUUID(), post: randomUUID() })
     await ackAll()
 
-    await prisma.comment.delete({ where: { id } })
+    await prisma.comment.deleteMany({ where: { id } })
 
     expect(await queued()).toEqual([{ id, document: undefined }])
   })
 
   it('takes off the queue the changes acknowledged, and only them', async () => {
-    for (const text of ['one', 'two', 'three']) await prisma.comment.create({ data: { text, author: randomUUID(), post: randomUUID() } })
+    for (const text of ['one', 'two', 'three']) await prisma.comment.create({ text, author: randomUUID(), post: randomUUID() })
 
     const [first, , third] = await feed.listChanges()
     await feed.ackChanges([first.sequence, third.sequence])
@@ -82,7 +84,7 @@ describe('SearchFeed of comments (PostgreSQL)', () => {
   })
 
   it('queues every comment for a reindex, and returns the last sequence it queued', async () => {
-    for (const text of ['one', 'two']) await prisma.comment.create({ data: { text, author: randomUUID(), post: randomUUID() } })
+    for (const text of ['one', 'two']) await prisma.comment.create({ text, author: randomUUID(), post: randomUUID() })
     await ackAll()
 
     const last = await feed.queueReindex()
@@ -93,7 +95,7 @@ describe('SearchFeed of comments (PostgreSQL)', () => {
 
     await ackAll()
     await expect(feed.queueReindex()).resolves.toMatch(/^\d+$/)
-    await prisma.comment.deleteMany()
+    await prisma.comment.deleteMany({ where: { id: { not: null } } })
     await ackAll()
     await expect(feed.queueReindex()).resolves.toBe('0')
   })

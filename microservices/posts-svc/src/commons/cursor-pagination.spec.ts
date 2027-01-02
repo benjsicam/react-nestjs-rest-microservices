@@ -56,7 +56,7 @@ describe('cursor-pagination', () => {
 
       const result = await paginate({ findMany }, { take: 2, after: encodeCursor('b') })
 
-      expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ cursor: { id: 'b' }, skip: 1, take: 3, orderBy: [{ id: 'asc' }] }))
+      expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ after: 'b', take: 3, orderBy: [{ id: 'asc' }] }))
       expect(result.edges.map(({ node }) => node.id)).toEqual(['c', 'd'])
       expect(result.pageInfo.hasNextPage).toBe(false)
       expect(result.pageInfo.hasPreviousPage).toBe(true)
@@ -67,7 +67,7 @@ describe('cursor-pagination', () => {
 
       const result = await paginate({ findMany }, { take: 2, before: encodeCursor('d') })
 
-      expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ cursor: { id: 'd' }, skip: 1, take: -3 }))
+      expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ before: 'd', take: 3 }))
       expect(result.edges.map(({ node }) => node.id)).toEqual(['b', 'c'])
       expect(result.pageInfo.hasNextPage).toBe(true)
       expect(result.pageInfo.hasPreviousPage).toBe(true)

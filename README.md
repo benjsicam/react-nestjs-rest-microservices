@@ -175,15 +175,15 @@ Each email has one account: users-svc keeps a unique index on it, so two signups
 
 Drafts are private: `GET /posts`, `/posts/count`, `/posts/{id}` and `/users/{id}/posts` show a draft only to its author (sign-in is optional there), and so are their comments. comments-svc keeps, on each comment, whether its post is a draft and who wrote it (`setPostVisibility`); comments written before it did are brought in line with their posts by the gateway, in the background each time it starts, which takes one query once none is left. A user's email is shown only to themselves, on `/me`; `/users` and `/users/{id}` give public profiles.
 
-`where` and `orderBy` filter and sort, as JSON in the query string, and mirror Prisma Client's inputs, so the gateway passes them to the microservices unchanged, as JSON in the `commons.Query` gRPC message. The counts (`/users/count`, ...) take `q` and `where` too:
+`where` and `orderBy` filter and sort, as JSON in the query string, and mirror the inputs of Prisma Client 7, so the gateway passes them to the microservices unchanged, as JSON in the `commons.Query` gRPC message. The counts (`/users/count`, ...) take `q` and `where` too:
 
 ```http
 GET /posts?first=10&where={"published":{"equals":true},"title":{"contains":"nest","mode":"insensitive"}}&orderBy=[{"createdAt":"desc"}]
 ```
 
-Each model has its own `*WhereInput` (`AND`, `OR`, `NOT` and a filter per field: `StringFilter`, `UuidFilter`, `IntFilter`, `BoolFilter` or `DateTimeFilter`) and `*OrderByInput`, validated like a body and described in the OpenAPI document; a filter nests at most 10 levels. Relations are filtered by id (`{"authorId":{"equals":"..."}}`), and the API's field names (`authorId`, `postId`) are translated to the services' (`author`, `post`). Scoping that the gateway adds, such as the author in `/me/posts`, is combined with the client's `where` using `AND`. Pagination is cursor-based, on top of Prisma's cursor pagination.
+Each model has its own `*WhereInput` (`AND`, `OR`, `NOT` and a filter per field: `StringFilter`, `UuidFilter`, `IntFilter`, `BoolFilter` or `DateTimeFilter`) and `*OrderByInput`, validated like a body and described in the OpenAPI document; a filter nests at most 10 levels. Relations are filtered by id (`{"authorId":{"equals":"..."}}`), and the API's field names (`authorId`, `postId`) are translated to the services' (`author`, `post`). Scoping that the gateway adds, such as the author in `/me/posts`, is combined with the client's `where` using `AND`. Pagination is cursor-based: a page starts after the values its cursor's record sorts by.
 
-The microservices expose Prisma-style RPCs (`findMany`, `findUnique`, `findFirst`, `count`, `create`, `update`, `deleteMany`). Prisma Client validates every `where` and `orderBy`; invalid ones are answered with `INVALID_ARGUMENT`, which the gateway shows as `BAD_USER_INPUT`.
+The microservices expose Prisma-style RPCs (`findMany`, `findUnique`, `findFirst`, `count`, `create`, `update`, `deleteMany`). They translate `where` and `orderBy` to SQL conditions themselves (`src/prisma/conditions.ts`), taking only the fields of the model and the filters of each field's type; invalid ones are answered with `INVALID_ARGUMENT`, which the gateway shows as `BAD_USER_INPUT`.
 
 #### Embedding Related Records
 
@@ -254,17 +254,21 @@ Each result has its `type`, its `score`, a `cursor`, its `highlights` (the match
 
 ### Persistence Layer
 
-[PostgreSQL](https://www.postgresql.org/) is the database and [Prisma ORM](https://www.prisma.io/orm) the object-relational mapper (ORM). Each database-backed microservice (users, posts, comments) owns its own database and keeps its schema in `prisma/schema.prisma`, with migrations under `prisma/migrations`. [Redis](https://redis.io/) carries the gateway's events (pub/sub) and holds its security state, and a second Redis caches records for the services (see [Caching](#caching)).
+[PostgreSQL](https://www.postgresql.org/) is the database and [Prisma ORM](https://www.prisma.io/orm) the object-relational mapper (ORM). Each database-backed microservice (users, posts, comments) owns its own database and keeps its schema in `prisma/contract.prisma`, with migrations under `prisma/migrations`. [Redis](https://redis.io/) carries the gateway's events (pub/sub) and holds its security state, and a second Redis caches records for the services (see [Caching](#caching)).
 
 #### Filtering and Sorting
 
-The gateway's `where` and `orderBy` reach the microservices as Prisma Client inputs (see [Lists, Filtering and Sorting](#lists-filtering-and-sorting)).
+The gateway's `where` and `orderBy` reach the microservices as JSON (see [Lists, Filtering and Sorting](#lists-filtering-and-sorting)).
 
 #### Migrations
 
-Containers apply pending migrations with `prisma migrate deploy` when they start. Set `DB_MIGRATE=false` to run them separately instead, for example from a Kubernetes Job, with `npm run prisma:migrate`. To change a schema, edit `prisma/schema.prisma` and run `npm run prisma:migrate:dev -- --name <change>` against a development database.
+Containers apply pending migrations when they start (`node dist/migrate.js`, which uses Prisma's own migration code but not its CLI, a development dependency). Set `DB_MIGRATE=false` to run them separately instead, for example from a Kubernetes Job, with `npm run prisma:migrate` (after `npm run build`). Replicas that start at once wait for each other.
 
-The services read the connection from `DATABASE_URL`, or build it from `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `DB_DATABASE` and `DB_SCHEMA`.
+To change a schema, edit `prisma/contract.prisma`, run `npm run prisma:emit` to compile it to `src/prisma/contract.json` and its types, then `npm run prisma:plan -- --name <change>` to write the migration, and commit all of them. Review the migration's `migration.ts`; after editing it, run it with `node` to write its `ops.json` again. CI fails when the compiled contract is stale.
+
+**Upgrading from Prisma 7**: a database that the previous version of a service migrated needs nothing done by hand. The first migration finds its tables, indexes and trigger there already, changes none of them, and only records that the database fits the contract (in the schema `prisma`, next to the `_prisma_migrations` table that Prisma 7 left, which nothing reads any more). Deploy the last version on Prisma 7 first if a database is older than that.
+
+The services read the connection from `DATABASE_URL`, or build it from `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `DB_DATABASE` and `DB_SCHEMA`. The schema can only be `public`, which the contract names: the services do not start with another one.
 
 #### Connection Pooling
 
@@ -278,12 +282,12 @@ The services use two addresses:
 
 | Variable | Points at | Used by |
 | --- | --- | --- |
-| `DB_HOST`/`DB_PORT` (or `DATABASE_URL`) | PgBouncer | Prisma Client at runtime |
-| `DB_DIRECT_HOST`/`DB_DIRECT_PORT` (or `DIRECT_DATABASE_URL`) | PostgreSQL | `prisma migrate deploy` (via `prisma.config.ts`) |
+| `DB_HOST`/`DB_PORT` (or `DATABASE_URL`) | PgBouncer | The service at runtime |
+| `DB_DIRECT_HOST`/`DB_DIRECT_PORT` (or `DIRECT_DATABASE_URL`) | PostgreSQL | Migrations, and the Prisma CLI (via `prisma.config.ts`) |
 
-Migrations bypass the pooler because Prisma Migrate holds a session-level advisory lock and needs one server session for the whole run. Without `DB_DIRECT_HOST`, migrations use `DB_HOST`, which is right when there is no pooler.
+Migrations bypass the pooler because they need one server session for the whole run. Without `DB_DIRECT_HOST`, migrations use `DB_HOST`, which is right when there is no pooler.
 
-The pooled URL needs no `pgbouncer=true`: that flag was for Prisma's old query engine and PgBouncer before 1.21. Prisma's `pg` driver adapter sends unnamed statements and qualifies the schema in each query, which transaction pooling handles as-is; PgBouncer also has `max_prepared_statements` set. If the flag is present, the services drop it.
+The pooled URL needs no `pgbouncer=true`: that flag was for Prisma's old query engine and PgBouncer before 1.21. Prisma sends unnamed statements through `pg` and qualifies the schema in each query, which transaction pooling handles as-is; PgBouncer also has `max_prepared_statements` set. If the flag is present, the services drop it.
 
 #### Caching
 
@@ -311,7 +315,7 @@ Every service logs with [pino](https://getpino.io/) (through [`nestjs-pino`](htt
 - **Gateway**: one line per HTTP request once it is answered (method, path without the query string, client address, user agent, status, duration), at `warn` for 4xx and `error` for 5xx; the health probes are not logged. Failed logins (with a hash of the email, never the email), exceeded rate limits (`rateLimit`, `limit`, `windowMs`), reused refresh tokens and failed readiness checks are logged as warnings.
 - **Microservices**: one line per gRPC call (method, status, duration), at `debug` for health checks and the reads of the search change feeds, which search-svc makes every second. Requests and responses are never logged, since they hold personal data.
 - **Redaction**: passwords, tokens, cookies and authorization headers are replaced with `[Redacted]` wherever they appear in a logged object.
-- **Errors**: the microservices answer every error with a gRPC status: query mistakes are `INVALID_ARGUMENT`, and Prisma errors get their own (a missing record `NOT_FOUND`, a duplicate `ALREADY_EXISTS`, a missing related record `FAILED_PRECONDITION`, a write conflict `ABORTED`, an unreachable or overloaded database `UNAVAILABLE`); anything else is `INTERNAL`. Their messages are the services' own, never Prisma's or the database's. The caller's mistakes are logged as warnings, anything else as errors with the stack. The gateway shows the client errors to the client (`BAD_USER_INPUT`, `NOT_FOUND`, `FORBIDDEN`, `CONFLICT`) and masks anything else (see [Security](#security)), logging the original error with its stack and the request's path. A microservice that is down or times out is never mistaken for a wrong password or an invalid token.
+- **Errors**: the microservices answer every error with a gRPC status: query mistakes are `INVALID_ARGUMENT`, and database errors get their own (a missing record `NOT_FOUND`, a duplicate `ALREADY_EXISTS`, a missing related record `FAILED_PRECONDITION`, a write conflict `ABORTED`, an unreachable or overloaded database `UNAVAILABLE`); anything else is `INTERNAL`. Their messages are the services' own, never Prisma's or the database's. The caller's mistakes are logged as warnings, anything else as errors with the stack. The gateway shows the client errors to the client (`BAD_USER_INPUT`, `NOT_FOUND`, `FORBIDDEN`, `CONFLICT`) and masks anything else (see [Security](#security)), logging the original error with its stack and the request's path. A microservice that is down or times out is never mistaken for a wrong password or an invalid token.
 - **Crashes**: an unhandled promise rejection, an uncaught exception or a failure to start is logged at `fatal`, and the process exits with status 1 for Docker or Kubernetes to restart it. On `SIGTERM` the services close their servers and connections before exiting.
 
 ## Tracing
@@ -327,7 +331,7 @@ mailer-svc ──────────────┘      memory limits
 ```
 
 - **Start-up**: each service's `main.ts` imports `tracing/instrument.ts` before anything else, which starts the SDK (`tracing/tracing.ts`) before Nest, gRPC, Prisma, pg, ioredis and pino are loaded, so that the instrumentations can patch them. The modules it imports must never load those libraries.
-- **What is traced**: the gateway's HTTP requests, named after their route (`GET /posts/:id`), its Redis commands (by command name only: their arguments hold tokens and emails), and the live events it publishes and delivers (`send post-added` and `process post-added`, in the trace of the request that published them); gRPC calls on both sides; in users-svc, posts-svc and comments-svc, the Prisma operation (`User.create`), its SQL (without parameters) and the read cache's Redis commands; in mailer-svc, the SMTP send (with the template's name, never the address); in search-svc, one client span per OpenSearch request (`search blog-search`, `bulk blog-search-write`; `db.system.name` `opensearch`, never the query's text or the documents), `index <type>` around each batch of changes it indexes, and `prepare <index>` when it starts. The reads of the search change feeds, every second and mostly empty, are not traced. Unexpected errors are recorded on the span, with the exception. The probes (`/healthz`, `/readyz`, the gRPC health service) are not traced.
+- **What is traced**: the gateway's HTTP requests, named after their route (`GET /posts/:id`), its Redis commands (by command name only: their arguments hold tokens and emails), and the live events it publishes and delivers (`send post-added` and `process post-added`, in the trace of the request that published them); gRPC calls on both sides; in users-svc, posts-svc and comments-svc, the SQL queries (without parameters) and the read cache's Redis commands; in mailer-svc, the SMTP send (with the template's name, never the address); in search-svc, one client span per OpenSearch request (`search blog-search`, `bulk blog-search-write`; `db.system.name` `opensearch`, never the query's text or the documents), `index <type>` around each batch of changes it indexes, and `prepare <index>` when it starts. The reads of the search change feeds, every second and mostly empty, are not traced. Unexpected errors are recorded on the span, with the exception. The probes (`/healthz`, `/readyz`, the gRPC health service) are not traced.
 - **Propagation**: [W3C Trace Context](https://www.w3.org/TR/trace-context/) and baggage, in the HTTP headers that reach the gateway and in the metadata of every gRPC call.
 - **Logs and traces**: every log line written in a span carries its `trace_id`, `span_id` and `trace_flags`, and every span of a request carries its `app.request.id` (the `requestId` of its logs and its `X-Request-Id`), so you can go from a log line to its trace and back.
 - **Resource**: `service.name`, `service.namespace`, `service.version` (the commit the image was built from), `deployment.environment.name`, the host, process and container, and in Kubernetes the pod, namespace and node.
@@ -369,7 +373,7 @@ Each package has a [Vitest](https://vitest.dev/) suite that fails below 90% stat
 npm run test:coverage
 ```
 
-The database-backed services also have integration suites that run against a real PostgreSQL database and Redis (`REDIS_HOST`, `REDIS_PORT`; apply the migrations first). They check that records are cached, and are not served from the cache after an update or a delete:
+The database-backed services also have integration suites that run against a real PostgreSQL database and Redis (`REDIS_HOST`, `REDIS_PORT`; build the service and apply the migrations first). They check that records are cached, and are not served from the cache after an update or a delete:
 
 ```bash
 npm run prisma:migrate

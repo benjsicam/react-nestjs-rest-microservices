@@ -2,10 +2,8 @@ FROM node:26-alpine AS build
 
 WORKDIR /usr/share/comments-svc
 
-COPY package.json package-lock.json prisma.config.ts ./
-COPY prisma ./prisma
+COPY package.json package-lock.json ./
 
-# postinstall runs `prisma generate`
 RUN npm ci
 
 COPY tsconfig.json tsconfig.build.json nest-cli.json .swcrc ./
@@ -35,10 +33,11 @@ RUN case "$TARGETARCH" in \
 
 WORKDIR /usr/share/comments-svc
 
-COPY --from=build /usr/share/comments-svc/package.json /usr/share/comments-svc/prisma.config.ts ./
-COPY --from=build /usr/share/comments-svc/prisma ./prisma
+COPY --from=build /usr/share/comments-svc/package.json ./
 COPY --from=build /usr/share/comments-svc/node_modules ./node_modules
 COPY --from=build /usr/share/comments-svc/dist ./dist
+# What docker-entrypoint.sh applies before the service starts
+COPY prisma/migrations ./prisma/migrations
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 ENV NODE_ENV=production

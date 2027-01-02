@@ -90,7 +90,7 @@ describe('UsersService', () => {
       delegate.findUnique.mockResolvedValue(record)
 
       await expect(service.findUnique(record.id)).resolves.toEqual(expect.objectContaining({ id: record.id, createdAt: '2026-01-01T00:00:00.000Z' }))
-      expect(delegate.findUnique).toHaveBeenCalledWith({ where: { id: record.id }, omit: { password: true } })
+      expect(delegate.findUnique).toHaveBeenCalledWith(record.id, { omit: { password: true } })
       expect(cache.read).toHaveBeenCalledWith('user', record.id, expect.any(Function))
     })
 
@@ -102,7 +102,7 @@ describe('UsersService', () => {
   })
 
   describe('findFirst', () => {
-    it('passes where and select to Prisma', async () => {
+    it('passes where and select on', async () => {
       const record = makeRecord()
       delegate.findFirst.mockResolvedValue(record)
 
@@ -141,18 +141,18 @@ describe('UsersService', () => {
 
       await service.create({ id: 'ignored', name: record.name, email: record.email, password: record.password, age: record.age, version: 9 })
 
-      expect(delegate.create).toHaveBeenCalledWith({ data: { name: record.name, email: record.email, password: record.password, age: record.age } })
+      expect(delegate.create).toHaveBeenCalledWith({ name: record.name, email: record.email, password: record.password, age: record.age })
     })
   })
 
   describe('update', () => {
-    it('updates the record and bumps the version', async () => {
+    it('updates the record and uncaches it', async () => {
       const record = makeRecord({ version: 1 })
       delegate.findUnique.mockResolvedValue({ id: record.id })
       delegate.update.mockResolvedValue(record)
 
       await expect(service.update(record.id, { name: record.name, createdAt: 'ignored' })).resolves.toEqual(expect.objectContaining({ version: 1 }))
-      expect(delegate.update).toHaveBeenCalledWith({ where: { id: record.id }, data: { name: record.name, version: { increment: 1 } } })
+      expect(delegate.update).toHaveBeenCalledWith(record.id, { name: record.name })
       expect(cache.write).toHaveBeenCalledWith('user', [record.id], expect.any(Function))
     })
 
@@ -162,12 +162,19 @@ describe('UsersService', () => {
       await expect(service.update(faker.string.uuid(), { name: 'x' })).rejects.toBeInstanceOf(RpcException)
       expect(delegate.update).not.toHaveBeenCalled()
     })
+
+    it('throws NOT_FOUND when the record is deleted in between', async () => {
+      delegate.findUnique.mockResolvedValue({ id: 'a' })
+      delegate.update.mockResolvedValue(null)
+
+      await expect(service.update('a', { name: 'x' })).rejects.toThrow('Record not found.')
+    })
   })
 
   describe('deleteMany', () => {
     it('deletes matching records and uncaches them', async () => {
       delegate.findMany.mockResolvedValue([{ id: 'a' }, { id: 'b' }])
-      delegate.deleteMany.mockResolvedValue({ count: 2 })
+      delegate.deleteMany.mockResolvedValue(2)
 
       await expect(service.deleteMany({ where: { age: 30 } })).resolves.toBe(2)
       expect(delegate.findMany).toHaveBeenCalledWith({ where: { age: 30 }, select: { id: true }, take: DELETE_BATCH_SIZE })
@@ -178,7 +185,7 @@ describe('UsersService', () => {
     it('deletes in batches until one is not full', async () => {
       const full = Array.from({ length: DELETE_BATCH_SIZE }, (_, index) => ({ id: `id-${index}` }))
       delegate.findMany.mockResolvedValueOnce(full).mockResolvedValueOnce(full).mockResolvedValueOnce([])
-      delegate.deleteMany.mockResolvedValue({ count: DELETE_BATCH_SIZE })
+      delegate.deleteMany.mockResolvedValue(DELETE_BATCH_SIZE)
 
       await expect(service.deleteMany({ where: { age: 30 } })).resolves.toBe(2 * DELETE_BATCH_SIZE)
       expect(delegate.findMany).toHaveBeenCalledTimes(3)

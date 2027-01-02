@@ -71,7 +71,7 @@ A `pgbouncer` Deployment ([PgBouncer](https://www.pgbouncer.org/) 1.26, `edoburu
 
 ```
 users-svc / posts-svc / comments-svc ──(queries)──> pgbouncer Service ──> Postgres (DB_DIRECT_HOST)
-                     └──────────(prisma migrate deploy, at startup)──────────┘
+                     └─────────────(the migrations, at startup)──────────────┘
 ```
 
 * It reads the upstream address and credentials from the same `database` Secret (`DB_DIRECT_HOST`, `DB_DIRECT_PORT`, `DB_USERNAME`, `DB_PASSWORD`) and routes every database name to that server. Pool settings are in `base/pgbouncer/config.env`.
@@ -137,7 +137,7 @@ To see what the VPA would do to CPU as well without letting it act, add a second
 
 ## Hardening
 
-* Pods run as UID 1000 (the collector and Jaeger as 10001, their images' user) with a read-only root filesystem, no capabilities, no privilege escalation and the RuntimeDefault seccomp profile; namespaces enforce the `restricted` Pod Security Standard. `/tmp` is an `emptyDir`. Prisma's `migrate deploy` in the entrypoint works under these settings.
+* Pods run as UID 1000 (the collector and Jaeger as 10001, their images' user) with a read-only root filesystem, no capabilities, no privilege escalation and the RuntimeDefault seccomp profile; namespaces enforce the `restricted` Pod Security Standard. `/tmp` is an `emptyDir`. The migrations in the entrypoint work under these settings.
 * Service account tokens are not mounted; no workload talks to the API server.
 * Probes: a startup probe (up to 2 minutes, covering migrations), then liveness (`/healthz`, or gRPC health service `liveness`, which never touches the database) and readiness (`/readyz`, or the default gRPC health service, which checks the database).
 * Rolling updates never drop below the current replica count (`maxUnavailable: 0`), a `preStop` sleep lets endpoints drain, and a PodDisruptionBudget allows one pod at a time to be evicted.

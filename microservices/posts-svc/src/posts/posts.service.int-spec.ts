@@ -2,12 +2,15 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { randomUUID } from 'crypto'
 
+import { status } from '@grpc/grpc-js'
 import { ConfigService } from '@nestjs/config'
 import { PinoLogger } from 'nestjs-pino'
 import Redis from 'ioredis'
 
 import { PrismaService } from '../prisma/prisma.service'
 import { EntityCache } from '../cache/entity-cache'
+import { encodeCursor } from '../commons/cursor-pagination'
+import { toRpcError } from '../commons/rpc-errors'
 import { PostsService } from './posts.service'
 
 describe('PostsService (PostgreSQL, Redis)', () => {
@@ -33,7 +36,7 @@ describe('PostsService (PostgreSQL, Redis)', () => {
   })
 
   beforeEach(async () => {
-    await prisma.post.deleteMany()
+    await prisma.post.deleteMany({ where: { id: { not: null } } })
 
     const keys = await redis.keys('posts-svc-test:*')
     if (keys.length > 0) await redis.unlink(...keys.map((key) => key.slice('posts-svc-test:'.length)))
@@ -44,7 +47,7 @@ describe('PostsService (PostgreSQL, Redis)', () => {
   })
 
   afterAll(async () => {
-    await prisma.post.deleteMany()
+    await prisma.post.deleteMany({ where: { id: { not: null } } })
     await prisma.onModuleDestroy()
     redis.disconnect()
   })
@@ -67,7 +70,42 @@ describe('PostsService (PostgreSQL, Redis)', () => {
     expect(back.pageInfo.hasPreviousPage).toBe(false)
   })
 
-  it('filters with Prisma where inputs', async () => {
+  it.each(['asc', 'desc'] as const)('pages forward and backward through posts of which some have no value, in %s order', async (direction) => {
+    const ids = (page) => page.edges.map(({ node }) => node.id)
+    const orderBy = [{ body: direction }]
+
+    for (const title of ['foxtrot', 'golf', 'hotel']) await prisma.post.create({ title, body: title === 'golf' ? 'words' : null, author })
+
+    const all = ids(await service.findMany({ orderBy, take: 10 }))
+    const [forward, backward] = [[], []]
+
+    for (let after: string, more = true; more;) {
+      const page = await service.findMany({ orderBy, take: 3, after })
+
+      forward.push(...ids(page))
+      after = page.pageInfo.endCursor
+      more = page.pageInfo.hasNextPage
+    }
+
+    // From the last post, which a page before it leaves out
+    for (let before = encodeCursor(all.at(-1)), more = true; more;) {
+      const page = await service.findMany({ orderBy, take: 3, before })
+
+      backward.unshift(...ids(page))
+      before = page.pageInfo.startCursor
+      more = page.pageInfo.hasPreviousPage
+    }
+
+    expect(all).toHaveLength(8)
+    expect(forward).toEqual(all)
+    expect(backward).toEqual(all.slice(0, -1))
+  })
+
+  it('tells a caller of a value that does not fit its column, and hides the rest', async () => {
+    await expect(service.count({ where: { author: 'not a uuid' } }).catch((error) => toRpcError(error).getError())).resolves.toEqual({ code: status.INVALID_ARGUMENT, message: 'Invalid data.' })
+  })
+
+  it('filters with where inputs', async () => {
     await expect(service.count({ where: { author } })).resolves.toBe(3)
     await expect(service.count({ where: { title: { equals: 'ALPHA', mode: 'insensitive' } } })).resolves.toBe(1)
     await expect(service.count({ where: { published: true, author } })).resolves.toBe(2)

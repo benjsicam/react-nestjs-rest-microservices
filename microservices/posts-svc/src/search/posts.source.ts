@@ -1,4 +1,4 @@
-import { Post } from '../generated/prisma/client'
+import { Post } from '../prisma/client'
 import { PrismaService } from '../prisma/prisma.service'
 import { SearchSource } from './search-feed'
 

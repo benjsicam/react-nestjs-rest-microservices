@@ -2,12 +2,15 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { randomUUID } from 'crypto'
 
+import { status } from '@grpc/grpc-js'
 import { ConfigService } from '@nestjs/config'
 import { PinoLogger } from 'nestjs-pino'
 import Redis from 'ioredis'
 
 import { PrismaService } from '../prisma/prisma.service'
 import { EntityCache } from '../cache/entity-cache'
+import { encodeCursor } from '../commons/cursor-pagination'
+import { toRpcError } from '../commons/rpc-errors'
 import { CommentsService } from './comments.service'
 
 describe('CommentsService (PostgreSQL, Redis)', () => {
@@ -34,7 +37,7 @@ describe('CommentsService (PostgreSQL, Redis)', () => {
   })
 
   beforeEach(async () => {
-    await prisma.comment.deleteMany()
+    await prisma.comment.deleteMany({ where: { id: { not: null } } })
 
     const keys = await redis.keys('comments-svc-test:*')
     if (keys.length > 0) await redis.unlink(...keys.map((key) => key.slice('comments-svc-test:'.length)))
@@ -45,7 +48,7 @@ describe('CommentsService (PostgreSQL, Redis)', () => {
   })
 
   afterAll(async () => {
-    await prisma.comment.deleteMany()
+    await prisma.comment.deleteMany({ where: { id: { not: null } } })
     await prisma.onModuleDestroy()
     redis.disconnect()
   })
@@ -66,7 +69,43 @@ describe('CommentsService (PostgreSQL, Redis)', () => {
     expect(second.pageInfo.hasNextPage).toBe(false)
   })
 
-  it('filters with Prisma where inputs', async () => {
+  it.each(['asc', 'desc'] as const)('pages forward and backward through comments of which some have no value, in %s order', async (direction) => {
+    const ids = (page) => page.edges.map(({ node }) => node.id)
+    const orderBy = [{ postAuthor: direction }]
+
+    for (const text of ['sixth', 'seventh']) await prisma.comment.create({ text, author, post: randomUUID(), postAuthor: author })
+    await prisma.comment.create({ text: 'eighth', author, post: randomUUID(), postAuthor: randomUUID() })
+
+    const all = ids(await service.findMany({ orderBy, take: 10 }))
+    const [forward, backward] = [[], []]
+
+    for (let after: string, more = true; more;) {
+      const page = await service.findMany({ orderBy, take: 3, after })
+
+      forward.push(...ids(page))
+      after = page.pageInfo.endCursor
+      more = page.pageInfo.hasNextPage
+    }
+
+    // From the last comment, which a page before it leaves out
+    for (let before = encodeCursor(all.at(-1)), more = true; more;) {
+      const page = await service.findMany({ orderBy, take: 3, before })
+
+      backward.unshift(...ids(page))
+      before = page.pageInfo.startCursor
+      more = page.pageInfo.hasPreviousPage
+    }
+
+    expect(all).toHaveLength(8)
+    expect(forward).toEqual(all)
+    expect(backward).toEqual(all.slice(0, -1))
+  })
+
+  it('tells a caller of a value that does not fit its column, and hides the rest', async () => {
+    await expect(service.count({ where: { post: 'not a uuid' } }).catch((error) => toRpcError(error).getError())).resolves.toEqual({ code: status.INVALID_ARGUMENT, message: 'Invalid data.' })
+  })
+
+  it('filters with where inputs', async () => {
     await expect(service.count({ where: { author } })).resolves.toBe(2)
     await expect(service.count({ where: { text: { endsWith: 'TH', mode: 'insensitive' } } })).resolves.toBe(2)
     await expect(service.count({ where: { post, text: { notIn: ['first'] } } })).resolves.toBe(3)
@@ -85,13 +124,13 @@ describe('CommentsService (PostgreSQL, Redis)', () => {
   })
 
   it('hides and shows the comments of a post without changing their version or updatedAt, and uncaches them', async () => {
-    const before = await prisma.comment.findMany({ where: { post }, orderBy: { id: 'asc' } })
+    const before = await prisma.comment.findMany({ where: { post }, orderBy: [{ id: 'asc' }] })
     await service.findUnique(before[0].id)
 
     await expect(service.setPostVisibility({ post, draft: true, author })).resolves.toBe(4)
     await expect(service.setPostVisibility({ post, draft: true, author })).resolves.toBe(0)
 
-    const hidden = await prisma.comment.findMany({ where: { post }, orderBy: { id: 'asc' } })
+    const hidden = await prisma.comment.findMany({ where: { post }, orderBy: [{ id: 'asc' }] })
     expect(hidden.map(({ postDraft, postAuthor }) => ({ postDraft, postAuthor }))).toEqual(before.map(() => ({ postDraft: true, postAuthor: author })))
     expect(hidden.map(({ updatedAt, version }) => ({ updatedAt, version }))).toEqual(before.map(({ updatedAt, version }) => ({ updatedAt, version })))
     // Guarded, as after any write, so that the next read loads it from the database
@@ -107,9 +146,9 @@ describe('CommentsService (PostgreSQL, Redis)', () => {
     const ids = (page) => page.edges.map(({ node }) => node.id)
 
     // A comment since comments carry their post's visibility, which the pages leave out
-    await prisma.comment.create({ data: { text: 'sixth', author, post: randomUUID(), postDraft: false, postAuthor: author } })
+    await prisma.comment.create({ text: 'sixth', author, post: randomUUID(), postDraft: false, postAuthor: author })
 
-    const all = (await prisma.comment.findMany({ where: { postAuthor: null }, orderBy: { id: 'asc' } })).map(({ id }) => id)
+    const all = (await prisma.comment.findMany({ where: { postAuthor: null }, orderBy: [{ id: 'asc' }] })).map(({ id }) => id)
 
     const first = await service.findMany({ where: { postAuthor: null }, orderBy: [{ id: 'asc' }], take: 3 })
     expect(ids(first)).toEqual(all.slice(0, 3))

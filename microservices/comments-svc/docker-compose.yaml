@@ -16,7 +16,7 @@ services:
       NODE_ENV: "test"
       GRPC_HOST: "0.0.0.0"
       GRPC_PORT: "50051"
-      # Queries go through PgBouncer; `prisma migrate deploy` connects to Postgres directly.
+      # Queries go through PgBouncer; the migrations connect to Postgres directly.
       DB_HOST: "pgbouncer"
       DB_PORT: "5432"
       DB_DIRECT_HOST: "db"

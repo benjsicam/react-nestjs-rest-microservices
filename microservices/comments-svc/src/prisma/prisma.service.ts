@@ -1,47 +1,50 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common'
-import { PrismaPg } from '@prisma/adapter-pg'
+import { Pool } from 'pg'
 
-import { PrismaClient } from '../generated/prisma/client'
-import { databaseUrl } from './database-url'
+import { Client, Comment, createClient, Orm } from './client'
+import { connectionString, databaseUrl } from './database-url'
+import { modelFields } from './model-fields'
+import { RecordStore } from './record-store'
+
+const commentsOf = (orm: Orm) => new RecordStore<Comment>(orm.Comment, modelFields('Comment'))
 
 @Injectable()
-export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
-  /** The schema of the service's tables, which every query names (see below). */
-  readonly schema: string
+export class PrismaService implements OnModuleInit, OnModuleDestroy {
+  /** The service's own pool, rather than one that Prisma opens, so that the health check and the shutdown can use it. */
+  private readonly pool: Pool
+
+  /** Prisma's client, for what the store does not do. */
+  readonly client: Client
+
+  readonly comment: RecordStore<Comment>
 
   constructor() {
-    const url = new URL(databaseUrl())
-    const schema = url.searchParams.get('schema') || 'public'
-
-    url.searchParams.delete('schema')
-    // `pgbouncer=true` is a Prisma query-engine flag that node-postgres does not
-    // understand. It is not needed here: the pg driver adapter sends unnamed
-    // statements, which PgBouncer's transaction pooling handles, and the schema
-    // is qualified in each query instead of set with search_path.
-    url.searchParams.delete('pgbouncer')
-
-    super({ adapter: new PrismaPg({ connectionString: url.toString() }, { schema }) })
-    this.schema = schema
+    this.pool = new Pool({ connectionString: connectionString(databaseUrl()) })
+    // An idle connection that broke, as when the database restarts: the pool drops it, and the next query opens another
+    this.pool.on('error', () => undefined)
+    this.client = createClient(this.pool)
+    this.comment = commentsOf(this.client.orm.public)
   }
 
-  /** A table of the service's schema, quoted for raw SQL, which must name the schema as Prisma's own queries do. */
-  qualified(table: string): string {
-    const quote = (name: string) => `"${name.replaceAll('"', '""')}"`
-
-    return `${quote(this.schema)}.${quote(table)}`
+  /** Runs `work` in a transaction, which rolls back when it throws, with the store of the transaction's records. */
+  transaction<R>(work: (comment: RecordStore<Comment>) => Promise<R>): Promise<R> {
+    return this.client.transaction((tx) => work(commentsOf(tx.orm.public)))
   }
 
+  /** Connects, so that the service does not start without its database. */
   async onModuleInit(): Promise<void> {
-    await this.$connect()
+    await this.pool.query('SELECT 1')
   }
 
   async onModuleDestroy(): Promise<void> {
-    await this.$disconnect()
+    await this.client.close()
+    // Prisma leaves open a pool it was given
+    await this.pool.end()
   }
 
   async isHealthy(): Promise<boolean> {
     try {
-      await this.$queryRaw`SELECT 1`
+      await this.pool.query('SELECT 1')
 
       return true
     } catch {
