@@ -12,7 +12,6 @@ export const ERROR_MESSAGES = {
   RECORD_EXISTS: 'Record already exists.',
   RECORD_NOT_FOUND: 'Record not found.',
   RELATED_RECORD_MISSING: 'A related record does not exist.',
-  RELATION_VIOLATION: 'The change would break a relation.',
   SERVICE_UNAVAILABLE: 'Service unavailable.',
   WHERE_REQUIRED: 'A where argument is required.',
   NOT_ALLOWED: 'You are not allowed to modify this post.'

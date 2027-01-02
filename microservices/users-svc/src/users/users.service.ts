@@ -1,6 +1,5 @@
 import { Injectable } from '@nestjs/common'
 
-import { Prisma } from '../generated/prisma/client'
 import { PrismaService } from '../prisma/prisma.service'
 import { EntityCache } from '../cache/entity-cache'
 import { idLookup, idLookupConnection } from '../cache/id-lookup'
@@ -38,14 +37,14 @@ export class UsersService implements IUsersService {
    * A page of users. Without the password hash, unless `select` asks for it. A lookup by ids (see idLookup) reads
    * through the cache.
    */
-  async findMany(args: IFindManyArgs<Prisma.UserWhereInput> = {}): Promise<IConnection<UserDto>> {
+  async findMany(args: IFindManyArgs = {}): Promise<IConnection<UserDto>> {
     const ids = idLookup(args)
 
     if (ids) {
       return idLookupConnection(await this.cache.readMany(ENTITY, ids, async (missing) => (await this.prisma.user.findMany({ where: { id: { in: missing } }, omit: OMIT })).map(serialize)))
     }
 
-    const { edges, pageInfo } = await paginate({ findMany: (query) => this.prisma.user.findMany((query.select ? query : { ...query, omit: OMIT }) as Prisma.UserFindManyArgs) }, args)
+    const { edges, pageInfo } = await paginate({ findMany: (query) => this.prisma.user.findMany(query.select ? query : { ...query, omit: OMIT }) }, args)
 
     return {
       pageInfo,
@@ -55,37 +54,35 @@ export class UsersService implements IUsersService {
 
   /** The user, without the password hash, from the cache when it holds it. */
   async findUnique(id: string): Promise<UserDto | null> {
-    return this.cache.read(ENTITY, id, async () => serialize(await this.prisma.user.findUnique({ where: { id }, omit: OMIT })))
+    return this.cache.read(ENTITY, id, async () => serialize(await this.prisma.user.findUnique(id, { omit: OMIT })))
   }
 
-  async findFirst({ where, select }: IFindFirstArgs<Prisma.UserWhereInput> = {}): Promise<UserDto | null> {
+  async findFirst({ where, select }: IFindFirstArgs = {}): Promise<UserDto | null> {
     return serialize(await this.prisma.user.findFirst({ where, select }))
   }
 
-  async count({ where }: IWhereArgs<Prisma.UserWhereInput> = {}): Promise<number> {
+  async count({ where }: IWhereArgs = {}): Promise<number> {
     return this.prisma.user.count({ where })
   }
 
   async create(user: UserDto): Promise<UserDto> {
-    return serialize(await this.prisma.user.create({ data: pickWritable(user) as Prisma.UserCreateInput }))
+    return serialize(await this.prisma.user.create(pickWritable(user)))
   }
 
   async update(id: string, user: UserDto): Promise<UserDto> {
-    const record = await this.prisma.user.findUnique({ where: { id }, select: { id: true } })
+    const record = await this.prisma.user.findUnique(id, { select: { id: true } })
 
     if (!record) throw notFound()
 
-    return serialize(
-      await this.cache.write(ENTITY, [id], () =>
-        this.prisma.user.update({
-          where: { id },
-          data: { ...pickWritable(user), version: { increment: 1 } }
-        })
-      )
-    )
+    const updated = await this.cache.write(ENTITY, [id], () => this.prisma.user.update(id, pickWritable(user)))
+
+    // Deleted in between
+    if (!updated) throw notFound()
+
+    return serialize(updated)
   }
 
-  async deleteMany({ where }: IWhereArgs<Prisma.UserWhereInput>): Promise<number> {
+  async deleteMany({ where }: IWhereArgs): Promise<number> {
     requireWhere(where)
 
     let deleted = 0
@@ -96,7 +93,7 @@ export class UsersService implements IUsersService {
 
       if (ids.length === 0) return deleted
 
-      const { count } = await this.cache.write(ENTITY, ids, () => this.prisma.user.deleteMany({ where: { AND: [where, { id: { in: ids } }] } }))
+      const count = await this.cache.write(ENTITY, ids, () => this.prisma.user.deleteMany({ where: { AND: [where, { id: { in: ids } }] } }))
 
       deleted += count
 

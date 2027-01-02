@@ -1,33 +1,15 @@
-import { defineConfig } from 'prisma/config'
+import { defineConfig as ormConfig } from '@prisma/orm-postgres/config'
+import { definePrismaConfig } from 'prisma/config'
 
-// Kept self-contained so the Prisma CLI can run `migrate deploy` inside the
-// production image, where the TypeScript sources are not available.
-// Mirrors directDatabaseUrl() in src/prisma/database-url.ts.
-//
-// The CLI always gets a direct connection to Postgres, never PgBouncer: Prisma
-// Migrate holds a session-level advisory lock and needs one server session for
-// the whole run, which transaction pooling does not provide. The application
-// itself connects through the pooled URL (see src/prisma/prisma.service.ts).
-function directDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.DIRECT_DATABASE_URL) return env.DIRECT_DATABASE_URL
-  if (!env.DB_DIRECT_HOST && env.DATABASE_URL) return env.DATABASE_URL
+import { directDatabaseUrl } from './src/prisma/database-url.ts'
 
-  const user = encodeURIComponent(env.DB_USERNAME || 'postgres')
-  const password = encodeURIComponent(env.DB_PASSWORD || '')
-  const host = env.DB_DIRECT_HOST || env.DB_HOST || 'localhost'
-  const port = (env.DB_DIRECT_HOST && env.DB_DIRECT_PORT) || env.DB_PORT || '5432'
-  const database = env.DB_DATABASE || 'postgres'
-  const schema = env.DB_SCHEMA || 'public'
-
-  return `postgresql://${user}:${password}@${host}:${port}/${database}?schema=${encodeURIComponent(schema)}`
-}
-
-export default defineConfig({
-  schema: 'prisma/schema.prisma',
-  migrations: {
-    path: 'prisma/migrations'
-  },
-  datasource: {
-    url: directDatabaseUrl()
-  }
+// For the Prisma CLI, which development and CI use: the service applies its migrations itself (src/migrate.ts).
+export default definePrismaConfig({
+  orm: ormConfig({
+    contract: './prisma/contract.prisma',
+    output: './src/prisma',
+    migrations: { dir: './prisma/migrations' },
+    // Directly to PostgreSQL rather than through PgBouncer, as the service's own migrations are
+    db: { connection: directDatabaseUrl() }
+  })
 })

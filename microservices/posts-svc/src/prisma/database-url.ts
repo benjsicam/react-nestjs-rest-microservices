@@ -15,11 +15,11 @@ export function databaseUrl(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 /**
- * Builds the connection string for the Prisma CLI (`prisma migrate deploy`).
+ * Builds the connection string for migrations (see migrations.ts) and the Prisma CLI.
  *
- * Migrations need a direct connection to Postgres: the schema engine holds a
- * session-level advisory lock and expects to keep one server session, which a
- * transaction-mode pooler such as PgBouncer does not guarantee.
+ * Migrations need a direct connection to Postgres: they expect to keep one
+ * server session, which a transaction-mode pooler such as PgBouncer does not
+ * guarantee.
  *
  * DIRECT_DATABASE_URL wins, then DB_DIRECT_HOST/DB_DIRECT_PORT with the other
  * DB_* variables. Without either it falls back to {@link databaseUrl}, which is
@@ -30,6 +30,29 @@ export function directDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string 
   if (!env.DB_DIRECT_HOST) return databaseUrl(env)
 
   return buildUrl(env, env.DB_DIRECT_HOST, env.DB_DIRECT_PORT || env.DB_PORT)
+}
+
+/** The schema of the tables: the data contract (prisma/contract.prisma) names it, so it cannot be configured. */
+const SCHEMA = 'public'
+
+/**
+ * A URL as node-postgres takes it, without the parameters that only Prisma 7 and earlier read:
+ *
+ * - `schema`, which can only be that of the contract. Another one is refused, rather than ignored: the service would
+ *   find none of its records.
+ * - `pgbouncer`, which is not needed: node-postgres sends unnamed statements, which PgBouncer's transaction pooling
+ *   handles.
+ */
+export function connectionString(databaseUrl: string): string {
+  const url = new URL(databaseUrl)
+  const schema = url.searchParams.get('schema') || SCHEMA
+
+  if (schema !== SCHEMA) throw new Error(`The database schema must be "${SCHEMA}", not "${schema}" (DB_SCHEMA, or the schema parameter of the database URLs).`)
+
+  url.searchParams.delete('schema')
+  url.searchParams.delete('pgbouncer')
+
+  return url.toString()
 }
 
 function buildUrl(env: NodeJS.ProcessEnv, host?: string, port?: string): string {

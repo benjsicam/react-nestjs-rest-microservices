@@ -1,0 +1,45 @@
+// use prisma-8
+
+// The data contract of the posts microservice. Tables and columns are snake_case in PostgreSQL and camelCase in
+// Prisma. `npm run prisma:emit` compiles it to src/prisma/contract.json and contract.d.ts.
+
+capabilities {
+  +postgres18
+  +postgresDriver
+}
+
+/// A blog post.
+model Post {
+  /// The identifier for the post record.
+  id        Uuid                   @id(map: "posts_pkey") @onCreate(uuid(7))
+  /// The post title or topic.
+  title     String
+  /// The post body or contents.
+  body      String?
+  /// Denotes if the post is published or not.
+  published Boolean?
+  /// Ref: User. The author of the post.
+  author    Uuid?
+  /// Set by the service rather than the database, to the millisecond that a JavaScript Date holds: page cursors
+  /// compare the value they read.
+  createdAt DateTime(precision: 6) @default(now()) @onCreate(now()) @map("created_at")
+  updatedAt DateTime(precision: 6) @onCreate(now()) @onUpdate(now()) @map("updated_at")
+  /// Optimistic-locking version, incremented on every update.
+  version   Int                    @default(0)
+
+  @@index([title], map: "posts_title_idx")
+  @@index([published], map: "posts_published_idx")
+  @@index([author], map: "posts_author_idx")
+  @@map("posts")
+}
+
+/// The changes to posts that the search index has yet to take, which a trigger queues (see prisma/migrations) and
+/// search-svc reads and acknowledges (see src/search).
+model SearchOutbox {
+  seq       BigInt                 @id(map: "search_outbox_pkey") @default(autoincrement())
+  /// Ref: Post. The post that changed.
+  record    Uuid
+  createdAt DateTime(precision: 6) @default(now()) @map("created_at")
+
+  @@map("search_outbox")
+}

@@ -1,59 +1,50 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { Pool } from 'pg'
+
 import { PrismaService } from './prisma.service'
 
 describe('PrismaService', () => {
   let service: PrismaService
+  const query = vi.spyOn(Pool.prototype, 'query')
 
   beforeEach(() => {
-    process.env.DATABASE_URL = 'postgresql://postgres:postgres@localhost:5432/postgres?schema=custom'
+    process.env.DATABASE_URL = 'postgresql://postgres:postgres@pgbouncer:5432/postgres?schema=public&pgbouncer=true'
     service = new PrismaService()
   })
 
   afterEach(() => {
     delete process.env.DATABASE_URL
+    query.mockReset()
   })
 
-  it('connects and disconnects with the module lifecycle', async () => {
-    const connect = vi.spyOn(service, '$connect').mockResolvedValue(undefined)
-    const disconnect = vi.spyOn(service, '$disconnect').mockResolvedValue(undefined)
+  it('connects when the module starts, and closes its connections when it stops', async () => {
+    const end = vi.spyOn(Pool.prototype, 'end')
+    query.mockResolvedValue({ rows: [] } as never)
 
     await service.onModuleInit()
-    await service.onModuleDestroy()
+    expect(query).toHaveBeenCalledWith('SELECT 1')
+    expect(end).not.toHaveBeenCalled()
 
-    expect(connect).toHaveBeenCalled()
-    expect(disconnect).toHaveBeenCalled()
+    await service.onModuleDestroy()
+    expect(end).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not start without the database', async () => {
+    query.mockRejectedValue(new Error('down') as never)
+
+    await expect(service.onModuleInit()).rejects.toThrow('down')
   })
 
   it('is healthy when the database answers', async () => {
-    vi.spyOn(service, '$queryRaw').mockResolvedValue([{ '?column?': 1 }] as any)
+    query.mockResolvedValue({ rows: [] } as never)
 
     await expect(service.isHealthy()).resolves.toBe(true)
   })
 
   it('is unhealthy when the database fails', async () => {
-    vi.spyOn(service, '$queryRaw').mockRejectedValue(new Error('down') as never)
+    query.mockRejectedValue(new Error('down') as never)
 
     await expect(service.isHealthy()).resolves.toBe(false)
-  })
-
-  it('accepts a pooled URL that carries pgbouncer=true', () => {
-    process.env.DATABASE_URL = 'postgresql://postgres:postgres@pgbouncer:5432/postgres?schema=public&pgbouncer=true'
-
-    expect(typeof new PrismaService().isHealthy).toBe('function')
-  })
-
-  it('defaults the schema to public', () => {
-    process.env.DATABASE_URL = 'postgresql://postgres:postgres@localhost:5432/postgres'
-
-    expect(new PrismaService().schema).toBe('public')
-  })
-
-  it('names the schema of a table in raw SQL, quoted', () => {
-    expect(service.qualified('search_outbox')).toBe('"custom"."search_outbox"')
-
-    process.env.DATABASE_URL = 'postgresql://postgres:postgres@localhost:5432/postgres?schema=a%22b'
-
-    expect(new PrismaService().qualified('comments')).toBe('"a""b"."comments"')
   })
 })

@@ -11,8 +11,12 @@ describe('SearchFeed of users (PostgreSQL)', () => {
   let feed: SearchFeed<unknown>
 
   const queued = async () => (await feed.listChanges()).map(({ id, document }) => ({ id, document }))
+  const clear = async () => {
+    await prisma.user.deleteMany({ where: { id: { not: null } } })
+    await prisma.client.orm.public.SearchOutbox.where((change) => change.seq.isNotNull()).deleteAndCount()
+  }
   const ackAll = async () => feed.ackChanges((await feed.listChanges()).map(({ sequence }) => sequence))
-  const signUp = (name: string) => prisma.user.create({ data: { name, email: `${randomUUID()}@example.com`, password: 'hash', age: 30 } })
+  const signUp = (name: string) => prisma.user.create({ name, email: `${randomUUID()}@example.com`, password: 'hash', age: 30 })
 
   beforeAll(async () => {
     prisma = new PrismaService()
@@ -21,13 +25,11 @@ describe('SearchFeed of users (PostgreSQL)', () => {
   })
 
   beforeEach(async () => {
-    await prisma.user.deleteMany()
-    await prisma.searchOutbox.deleteMany()
+    await clear()
   })
 
   afterAll(async () => {
-    await prisma.user.deleteMany()
-    await prisma.searchOutbox.deleteMany()
+    await clear()
     await prisma.onModuleDestroy()
   })
 
@@ -41,10 +43,10 @@ describe('SearchFeed of users (PostgreSQL)', () => {
     const { id } = await signUp('Ada')
     await ackAll()
 
-    await prisma.user.update({ where: { id }, data: { email: `${randomUUID()}@example.com`, password: 'other hash', age: 31 } })
+    await prisma.user.update(id, { email: `${randomUUID()}@example.com`, password: 'other hash', age: 31 })
     expect(await queued()).toEqual([])
 
-    await prisma.user.update({ where: { id }, data: { name: 'Ada Lovelace' } })
+    await prisma.user.update(id, { name: 'Ada Lovelace' })
     expect(await queued()).toEqual([{ id, document: expect.objectContaining({ name: 'Ada Lovelace' }) }])
   })
 
@@ -52,7 +54,7 @@ describe('SearchFeed of users (PostgreSQL)', () => {
     const { id } = await signUp('Gone soon')
     await ackAll()
 
-    await prisma.user.delete({ where: { id } })
+    await prisma.user.deleteMany({ where: { id } })
 
     expect(await queued()).toEqual([{ id, document: undefined }])
   })

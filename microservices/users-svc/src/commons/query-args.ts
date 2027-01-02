@@ -5,11 +5,11 @@ import { IFindManyArgs, OrderBy } from './query-args.interface'
 import { ERROR_MESSAGES } from './error-messages'
 
 /**
- * Turns the `commons.Query` message into Prisma query arguments.
+ * Turns the `commons.Query` message into query arguments.
  *
- * `where` and `orderBy` arrive as JSON-encoded Prisma inputs. They are only
- * checked for shape here: Prisma Client validates the fields and filters, and
- * its validation errors are returned as INVALID_ARGUMENT (see rpc-errors.ts).
+ * `where` and `orderBy` arrive as JSON. They are only checked for shape here:
+ * the fields and filters are checked as they become SQL conditions (see
+ * prisma/conditions.ts).
  */
 
 export class InvalidQueryError extends Error {
@@ -32,7 +32,7 @@ function parseJson(argument: string, json?: string): unknown {
 }
 
 /**
- * Parses a JSON-encoded Prisma `where` input.
+ * Parses a JSON-encoded `where` input.
  */
 export function toWhere(json?: string): Record<string, any> | undefined {
   const where = parseJson('where', json)
@@ -45,7 +45,7 @@ export function toWhere(json?: string): Record<string, any> | undefined {
 }
 
 /**
- * Parses a JSON-encoded Prisma `orderBy` input: one `{ field: 'asc' | 'desc' }` object or a list of them.
+ * Parses a JSON-encoded `orderBy` input: one `{ field: 'asc' | 'desc' }` object or a list of them.
  */
 export function toOrderBy(json?: string): OrderBy[] | undefined {
   const orderBy = parseJson('orderBy', json)
@@ -60,7 +60,7 @@ export function toOrderBy(json?: string): OrderBy[] | undefined {
 }
 
 /**
- * Builds a Prisma `select` from a list of field names.
+ * Builds a `select` from a list of field names.
  */
 export function toSelect(fields?: string[]): Record<string, true> | undefined {
   if (isEmpty(fields)) return undefined

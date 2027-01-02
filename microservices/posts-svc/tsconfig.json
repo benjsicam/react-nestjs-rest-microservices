@@ -4,6 +4,7 @@
     "declaration": true,
     "removeComments": true,
     "esModuleInterop": true,
+    "resolveJsonModule": true,
     "emitDecoratorMetadata": true,
     "experimentalDecorators": true,
     "target": "ES2023",
@@ -23,6 +24,7 @@
   "exclude": [
     "node_modules",
     "dist",
+    "prisma",
     "prisma.config.ts",
     "vitest.config.mts",
     "vitest.integration.config.mts"

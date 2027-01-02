@@ -1,11 +1,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
+import { status } from '@grpc/grpc-js'
 import { ConfigService } from '@nestjs/config'
 import { PinoLogger } from 'nestjs-pino'
 import Redis from 'ioredis'
 
 import { PrismaService } from '../prisma/prisma.service'
 import { EntityCache } from '../cache/entity-cache'
+import { encodeCursor } from '../commons/cursor-pagination'
+import { toRpcError } from '../commons/rpc-errors'
 import { UsersService } from './users.service'
 
 describe('UsersService (PostgreSQL, Redis)', () => {
@@ -30,7 +33,7 @@ describe('UsersService (PostgreSQL, Redis)', () => {
   })
 
   beforeEach(async () => {
-    await prisma.user.deleteMany()
+    await prisma.user.deleteMany({ where: { id: { not: null } } })
 
     const keys = await redis.keys('users-svc-test:*')
     if (keys.length > 0) await redis.unlink(...keys.map((key) => key.slice('users-svc-test:'.length)))
@@ -41,7 +44,7 @@ describe('UsersService (PostgreSQL, Redis)', () => {
   })
 
   afterAll(async () => {
-    await prisma.user.deleteMany()
+    await prisma.user.deleteMany({ where: { id: { not: null } } })
     await prisma.onModuleDestroy()
     redis.disconnect()
   })
@@ -69,7 +72,46 @@ describe('UsersService (PostgreSQL, Redis)', () => {
     expect(back.pageInfo.hasPreviousPage).toBe(false)
   })
 
-  it('filters with Prisma where inputs', async () => {
+  it.each(['asc', 'desc'] as const)('pages forward and backward through users of which some have no value, in %s order', async (direction) => {
+    const ids = (page) => page.edges.map(({ node }) => node.id)
+    const orderBy = [{ age: direction }]
+
+    for (const name of ['frank', 'grace', 'heidi']) await prisma.user.create({ name, age: name === 'grace' ? 21 : null })
+
+    const all = ids(await service.findMany({ orderBy, take: 10 }))
+    const [forward, backward] = [[], []]
+
+    for (let after: string, more = true; more;) {
+      const page = await service.findMany({ orderBy, take: 3, after })
+
+      forward.push(...ids(page))
+      after = page.pageInfo.endCursor
+      more = page.pageInfo.hasNextPage
+    }
+
+    // From the last user, which a page before it leaves out
+    for (let before = encodeCursor(all.at(-1)), more = true; more;) {
+      const page = await service.findMany({ orderBy, take: 3, before })
+
+      backward.unshift(...ids(page))
+      before = page.pageInfo.startCursor
+      more = page.pageInfo.hasPreviousPage
+    }
+
+    expect(all).toHaveLength(8)
+    expect(forward).toEqual(all)
+    expect(backward).toEqual(all.slice(0, -1))
+  })
+
+  it('tells a caller of a value that does not fit its column, and hides the rest', async () => {
+    await expect(service.count({ where: { id: { gt: 'not a uuid' } } }).catch((error) => toRpcError(error).getError())).resolves.toEqual({ code: status.INVALID_ARGUMENT, message: 'Invalid data.' })
+  })
+
+  it('refuses a second user with the same email', async () => {
+    await expect(service.create({ name: 'mallory', email: 'alice@example.com' }).catch((error) => toRpcError(error).getError())).resolves.toEqual({ code: status.ALREADY_EXISTS, message: 'Record already exists.' })
+  })
+
+  it('filters with where inputs', async () => {
     await expect(service.count({ where: { name: { equals: 'ALICE', mode: 'insensitive' } } })).resolves.toBe(1)
     await expect(service.count({ where: { name: { contains: 'A', mode: 'insensitive' } } })).resolves.toBe(3)
     await expect(service.count({ where: { OR: [{ age: { gte: 23 } }, { name: 'alice' }] } })).resolves.toBe(3)

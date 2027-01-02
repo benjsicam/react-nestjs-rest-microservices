@@ -1,4 +1,4 @@
-import { User } from '../generated/prisma/client'
+import { User } from '../prisma/client'
 import { PrismaService } from '../prisma/prisma.service'
 import { SearchSource } from './search-feed'
 

@@ -45,7 +45,7 @@ jobs:
       # Integration tests query through PgBouncer in transaction mode, as in
       # docker-compose and Kubernetes; migrations go to Postgres directly.
       pgbouncer:
-        image: edoburu/pgbouncer:v1.26.1-p0
+        image: edoburu/pgbouncer:v1.26.2-p0
         env:
           DB_HOST: postgres
           DB_USER: postgres
@@ -111,12 +111,20 @@ jobs:
       - name: Unit tests with coverage
         run: npm run test:coverage
 
+      # Fails when contract.prisma changed without `npm run prisma:emit`; the next step fails without a migration to it
+      - name: Prisma contract is current
+        if: hashFiles(format('{0}/prisma/contract.prisma', matrix.package)) != ''
+        run: |
+          npm run prisma:emit
+          git diff --exit-code -- src/prisma
+          npx prisma migration check
+
       - name: Apply database migrations
-        if: hashFiles(format('{0}/prisma/schema.prisma', matrix.package)) != ''
+        if: hashFiles(format('{0}/prisma/contract.prisma', matrix.package)) != ''
         run: npm run prisma:migrate
 
       - name: Integration tests (PostgreSQL)
-        if: hashFiles(format('{0}/prisma/schema.prisma', matrix.package)) != ''
+        if: hashFiles(format('{0}/prisma/contract.prisma', matrix.package)) != ''
         run: npm run test:integration
 
       # search-svc against a real OpenSearch, started here rather than as a service of the job, so that the other

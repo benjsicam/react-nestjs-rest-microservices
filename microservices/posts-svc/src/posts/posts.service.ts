@@ -1,6 +1,5 @@
 import { Injectable } from '@nestjs/common'
 
-import { Prisma } from '../generated/prisma/client'
 import { PrismaService } from '../prisma/prisma.service'
 import { EntityCache } from '../cache/entity-cache'
 import { idLookup, idLookupConnection } from '../cache/id-lookup'
@@ -31,7 +30,7 @@ export class PostsService implements IPostsService {
   ) {}
 
   /** A page of posts. A lookup by ids (see idLookup) reads through the cache. */
-  async findMany(args: IFindManyArgs<Prisma.PostWhereInput> = {}): Promise<IConnection<PostDto>> {
+  async findMany(args: IFindManyArgs = {}): Promise<IConnection<PostDto>> {
     const ids = idLookup(args)
 
     if (ids) {
@@ -48,39 +47,35 @@ export class PostsService implements IPostsService {
 
   /** The post, from the cache when it holds it. */
   async findUnique(id: string): Promise<PostDto | null> {
-    return this.cache.read(ENTITY, id, async () => serialize(await this.prisma.post.findUnique({ where: { id } })))
+    return this.cache.read(ENTITY, id, async () => serialize(await this.prisma.post.findUnique(id)))
   }
 
-  async findFirst({ where, select }: IFindFirstArgs<Prisma.PostWhereInput> = {}): Promise<PostDto | null> {
+  async findFirst({ where, select }: IFindFirstArgs = {}): Promise<PostDto | null> {
     return serialize(await this.prisma.post.findFirst({ where, select }))
   }
 
-  async count({ where }: IWhereArgs<Prisma.PostWhereInput> = {}): Promise<number> {
+  async count({ where }: IWhereArgs = {}): Promise<number> {
     return this.prisma.post.count({ where })
   }
 
   async create(post: PostDto): Promise<PostDto> {
-    return serialize(await this.prisma.post.create({ data: pickWritable(post) as Prisma.PostCreateInput }))
+    return serialize(await this.prisma.post.create(pickWritable(post)))
   }
 
   async update(id: string, post: PostDto): Promise<PostDto> {
-    const record = await this.prisma.post.findUnique({ where: { id }, select: { id: true } })
+    const record = await this.prisma.post.findUnique(id, { select: { id: true } })
 
     if (!record) throw notFound()
 
-    const result = serialize(
-      await this.cache.write(ENTITY, [id], () =>
-        this.prisma.post.update({
-          where: { id },
-          data: { ...pickWritable(post), version: { increment: 1 } }
-        })
-      )
-    )
+    const updated = await this.cache.write(ENTITY, [id], () => this.prisma.post.update(id, pickWritable(post)))
 
-    return result
+    // Deleted in between
+    if (!updated) throw notFound()
+
+    return serialize(updated)
   }
 
-  async deleteMany({ where }: IWhereArgs<Prisma.PostWhereInput>): Promise<number> {
+  async deleteMany({ where }: IWhereArgs): Promise<number> {
     requireWhere(where)
 
     let deleted = 0
@@ -91,7 +86,7 @@ export class PostsService implements IPostsService {
 
       if (ids.length === 0) return deleted
 
-      const { count } = await this.cache.write(ENTITY, ids, () => this.prisma.post.deleteMany({ where: { AND: [where, { id: { in: ids } }] } }))
+      const count = await this.cache.write(ENTITY, ids, () => this.prisma.post.deleteMany({ where: { AND: [where, { id: { in: ids } }] } }))
 
       deleted += count
 

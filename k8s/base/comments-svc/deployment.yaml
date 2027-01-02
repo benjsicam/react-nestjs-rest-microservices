@@ -111,7 +111,7 @@ spec:
               port: 50051
               service: liveness
             periodSeconds: 2
-            # Up to 2 minutes for `prisma migrate deploy` in the entrypoint plus boot.
+            # Up to 2 minutes for the migrations in the entrypoint plus boot.
             failureThreshold: 60
           livenessProbe:
             grpc:

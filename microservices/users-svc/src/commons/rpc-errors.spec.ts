@@ -8,7 +8,9 @@ import { InvalidCursorError } from './cursor-pagination'
 import { InvalidQueryError } from './query-args'
 import { codeOf, notFound, toRpcError } from './rpc-errors'
 
-const prismaError = (name: string, code?: string): Error => Object.assign(new Error('Invalid `prisma.user.create()` invocation: secret details'), { name, code })
+/** An error of Prisma's, whose message and cause tell of the query. */
+const sqlError = (sqlState?: string): Error => Object.assign(new Error('duplicate key value violates unique constraint: secret details'), { name: 'SqlQueryError', sqlState })
+const ormError = (code: string): Error => Object.assign(new Error('Unknown field: secret details'), { code })
 
 describe('rpc-errors', () => {
   it('builds a NOT_FOUND exception', () => {
@@ -26,33 +28,37 @@ describe('rpc-errors', () => {
     expect(toRpcError(error).getError()).toEqual({ code: status.INVALID_ARGUMENT, message: error.message })
   })
 
-  it('maps Prisma validation errors to INVALID_ARGUMENT', () => {
-    expect(toRpcError(prismaError('PrismaClientValidationError')).getError()).toEqual({ code: status.INVALID_ARGUMENT, message: 'Invalid query.' })
+  it.each(['ORM.FIELD_UNKNOWN', 'ORM.ARGUMENT_INVALID'])('maps Prisma error %s to INVALID_ARGUMENT', (code) => {
+    expect(toRpcError(ormError(code)).getError()).toEqual({ code: status.INVALID_ARGUMENT, message: 'Invalid query.' })
   })
 
   it.each([
-    ['P2025', status.NOT_FOUND, 'Record not found.'],
-    ['P2002', status.ALREADY_EXISTS, 'Record already exists.'],
-    ['P2003', status.FAILED_PRECONDITION, 'A related record does not exist.'],
-    ['P2014', status.FAILED_PRECONDITION, 'The change would break a relation.'],
-    ['P2000', status.INVALID_ARGUMENT, 'Invalid data.'],
-    ['P2034', status.ABORTED, 'Conflicting change. Try again.'],
-    ['P1001', status.UNAVAILABLE, 'Service unavailable.'],
-    ['P2024', status.UNAVAILABLE, 'Service unavailable.'],
-    ['P2010', status.INTERNAL, 'Internal error.']
-  ])('maps Prisma error %s to %s', (code, grpcCode, message) => {
-    expect(toRpcError(prismaError('PrismaClientKnownRequestError', code)).getError()).toEqual({ code: grpcCode, message })
+    ['23505', 'ALREADY_EXISTS', 'Record already exists.'],
+    ['23503', 'FAILED_PRECONDITION', 'A related record does not exist.'],
+    ['23502', 'INVALID_ARGUMENT', 'Invalid data.'],
+    ['22P02', 'INVALID_ARGUMENT', 'Invalid data.'],
+    ['22003', 'INVALID_ARGUMENT', 'Invalid data.'],
+    ['40001', 'ABORTED', 'Conflicting change. Try again.'],
+    ['40P01', 'ABORTED', 'Conflicting change. Try again.'],
+    ['08006', 'UNAVAILABLE', 'Service unavailable.'],
+    ['53300', 'UNAVAILABLE', 'Service unavailable.'],
+    ['57P01', 'UNAVAILABLE', 'Service unavailable.'],
+    ['42P01', 'INTERNAL', 'Internal error.']
+  ] as const)('maps SQL error %s to %s', (sqlState, code, message) => {
+    expect(toRpcError(sqlError(sqlState)).getError()).toEqual({ code: status[code], message })
   })
 
-  it('maps Prisma connection failures to UNAVAILABLE', () => {
-    expect(toRpcError(prismaError('PrismaClientInitializationError')).getError()).toEqual({ code: status.UNAVAILABLE, message: 'Service unavailable.' })
+  it('maps connection failures to UNAVAILABLE', () => {
+    const error = Object.assign(new Error('connect ECONNREFUSED'), { name: 'SqlConnectionError' })
+
+    expect(toRpcError(error).getError()).toEqual({ code: status.UNAVAILABLE, message: 'Service unavailable.' })
   })
 
   it('maps a write the cache held back to UNAVAILABLE', () => {
     expect(toRpcError(new CacheUnavailableError()).getError()).toEqual({ code: status.UNAVAILABLE, message: 'Service unavailable.' })
   })
 
-  it.each([new Error('boom'), prismaError('PrismaClientKnownRequestError'), 'text', null, undefined])('maps %p to INTERNAL, without its details', (error) => {
+  it.each([new Error('boom'), sqlError(), ormError('ORM.RELATION_UNKNOWN'), 'text', null, undefined])('maps %p to INTERNAL, without its details', (error) => {
     const mapped = toRpcError(error)
 
     expect(mapped).toBeInstanceOf(RpcException)

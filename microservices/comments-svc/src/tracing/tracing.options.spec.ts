@@ -126,7 +126,7 @@ describe('tracing options', () => {
     it('drops what a dropped health check does, though the wrapped sampler would record it', () => {
       const span = new TracerProvider({ sampler }).getTracer('test').startSpan(`${HEALTH_SPAN_PREFIX}Check`)
       expect(span.isRecording()).toBe(false)
-      expect(decision(trace.setSpan(ROOT_CONTEXT, span), 'prisma:client:operation')).toBe(SamplingDecision.NOT_RECORD)
+      expect(decision(trace.setSpan(ROOT_CONTEXT, span), 'pg.query:SELECT')).toBe(SamplingDecision.NOT_RECORD)
     })
 
     it('honours an unsampled parent from another service, as the sampler it wraps decides', () => {

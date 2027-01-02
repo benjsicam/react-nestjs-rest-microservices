@@ -5,7 +5,7 @@ import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-ho
 import { NodeSDK } from '@opentelemetry/sdk-node'
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace'
 
-import { IGNORED_PRISMA_SPANS, instrumentations, recordError, setRequestId, shutdownTracing, startTracing, warn } from './tracing'
+import { instrumentations, recordError, setRequestId, shutdownTracing, startTracing, warn } from './tracing'
 import { ATTR_REQUEST_ID } from './tracing.options'
 import { SERVICE_NAME } from '../commons/service.constants'
 
@@ -95,12 +95,10 @@ describe('tracing', () => {
     })
   })
 
-  it('instruments gRPC, Prisma, its SQL queries and Redis commands within a call only, and pino', () => {
-    const [grpc, prisma, pg, redis, pino] = instrumentations()
+  it('instruments gRPC, SQL queries and Redis commands within a call only, and pino', () => {
+    const [grpc, pg, redis, pino] = instrumentations()
 
     expect(grpc.instrumentationName).toContain('grpc')
-    expect(prisma.instrumentationName).toContain('prisma')
-    expect(prisma.getConfig()).toMatchObject({ ignoreSpanTypes: IGNORED_PRISMA_SPANS })
     expect(pg.getConfig()).toMatchObject({ requireParentSpan: true, ignoreConnectSpans: true })
     expect(redis.getConfig()).toMatchObject({ requireParentSpan: true })
     expect(pino.getConfig()).toMatchObject({ disableLogSending: true })

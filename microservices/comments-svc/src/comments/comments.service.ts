@@ -1,12 +1,11 @@
 import { Injectable } from '@nestjs/common'
 
-import { Prisma } from '../generated/prisma/client'
 import { PrismaService } from '../prisma/prisma.service'
 import { EntityCache } from '../cache/entity-cache'
 import { idLookup, idLookupConnection } from '../cache/id-lookup'
 import { ICommentsService, IPostVisibility } from './comments.interface'
 import { IConnection } from '../commons/cursor-pagination.interface'
-import { IFindFirstArgs, IFindManyArgs, IWhereArgs } from '../commons/query-args.interface'
+import { IFindFirstArgs, IFindManyArgs, IWhereArgs, Where } from '../commons/query-args.interface'
 import { paginate } from '../commons/cursor-pagination'
 import { requireWhere } from '../commons/query-args'
 import { notFound } from '../commons/rpc-errors'
@@ -40,7 +39,7 @@ export class CommentsService implements ICommentsService {
   ) {}
 
   /** A page of comments. A lookup by ids (see idLookup) reads through the cache. */
-  async findMany(args: IFindManyArgs<Prisma.CommentWhereInput> = {}): Promise<IConnection<CommentDto>> {
+  async findMany(args: IFindManyArgs = {}): Promise<IConnection<CommentDto>> {
     const ids = idLookup(args)
 
     if (ids) {
@@ -57,39 +56,35 @@ export class CommentsService implements ICommentsService {
 
   /** The comment, from the cache when it holds it. */
   async findUnique(id: string): Promise<CommentDto | null> {
-    return this.cache.read(ENTITY, id, async () => serialize(await this.prisma.comment.findUnique({ where: { id } })))
+    return this.cache.read(ENTITY, id, async () => serialize(await this.prisma.comment.findUnique(id)))
   }
 
-  async findFirst({ where, select }: IFindFirstArgs<Prisma.CommentWhereInput> = {}): Promise<CommentDto | null> {
+  async findFirst({ where, select }: IFindFirstArgs = {}): Promise<CommentDto | null> {
     return serialize(await this.prisma.comment.findFirst({ where, select }))
   }
 
-  async count({ where }: IWhereArgs<Prisma.CommentWhereInput> = {}): Promise<number> {
+  async count({ where }: IWhereArgs = {}): Promise<number> {
     return this.prisma.comment.count({ where })
   }
 
   async create(comment: CommentDto): Promise<CommentDto> {
-    return serialize(await this.prisma.comment.create({ data: pick(comment, CREATE_FIELDS) as Prisma.CommentCreateInput }))
+    return serialize(await this.prisma.comment.create(pick(comment, CREATE_FIELDS)))
   }
 
   async update(id: string, comment: CommentDto): Promise<CommentDto> {
-    const record = await this.prisma.comment.findUnique({ where: { id }, select: { id: true } })
+    const record = await this.prisma.comment.findUnique(id, { select: { id: true } })
 
     if (!record) throw notFound()
 
-    const result = serialize(
-      await this.cache.write(ENTITY, [id], () =>
-        this.prisma.comment.update({
-          where: { id },
-          data: { ...pick(comment, UPDATE_FIELDS), version: { increment: 1 } }
-        })
-      )
-    )
+    const updated = await this.cache.write(ENTITY, [id], () => this.prisma.comment.update(id, pick(comment, UPDATE_FIELDS)))
 
-    return result
+    // Deleted in between
+    if (!updated) throw notFound()
+
+    return serialize(updated)
   }
 
-  async deleteMany({ where }: IWhereArgs<Prisma.CommentWhereInput>): Promise<number> {
+  async deleteMany({ where }: IWhereArgs): Promise<number> {
     requireWhere(where)
 
     let deleted = 0
@@ -100,7 +95,7 @@ export class CommentsService implements ICommentsService {
 
       if (ids.length === 0) return deleted
 
-      const { count } = await this.cache.write(ENTITY, ids, () => this.prisma.comment.deleteMany({ where: { AND: [where, { id: { in: ids } }] } }))
+      const count = await this.cache.write(ENTITY, ids, () => this.prisma.comment.deleteMany({ where: { AND: [where, { id: { in: ids } }] } }))
 
       deleted += count
 
@@ -116,7 +111,7 @@ export class CommentsService implements ICommentsService {
    * differs, and the next batch takes it again.
    */
   async setPostVisibility({ post, draft, author }: IPostVisibility): Promise<number> {
-    const where: Prisma.CommentWhereInput = { post, OR: [{ postDraft: !draft }, { postAuthor: null }, { postAuthor: { not: author } }] }
+    const where: Where = { post, OR: [{ postDraft: !draft }, { postAuthor: null }, { postAuthor: { not: author } }] }
 
     let updated = 0
 
@@ -125,13 +120,18 @@ export class CommentsService implements ICommentsService {
 
       if (records.length === 0) return updated
 
-      const results = await this.cache.write(
+      const changed = await this.cache.write(
         ENTITY,
         records.map(({ id }) => id),
-        () => this.prisma.$transaction(records.map(({ id, updatedAt, version }) => this.prisma.comment.updateMany({ where: { id, version }, data: { postDraft: draft, postAuthor: author, updatedAt } })))
-      )
+        () =>
+          this.prisma.transaction(async (comments) => {
+            let count = 0
 
-      const changed = results.reduce((sum, { count }) => sum + count, 0)
+            for (const { id, updatedAt, version } of records) count += await comments.updateMany({ where: { id, version }, data: { postDraft: draft, postAuthor: author, updatedAt } })
+
+            return count
+          })
+      )
 
       updated += changed
 

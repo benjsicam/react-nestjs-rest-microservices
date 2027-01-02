@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { databaseUrl, directDatabaseUrl } from './database-url'
+import { connectionString, databaseUrl, directDatabaseUrl } from './database-url'
 
 describe('databaseUrl', () => {
   it('prefers DATABASE_URL', () => {
@@ -49,5 +49,16 @@ describe('directDatabaseUrl', () => {
       if (saved === undefined) delete process.env.DIRECT_DATABASE_URL
       else process.env.DIRECT_DATABASE_URL = saved
     }
+  })
+})
+
+describe('connectionString', () => {
+  it('leaves out the parameters that node-postgres does not know, and keeps the others', () => {
+    expect(connectionString('postgresql://u:p@pgbouncer:5432/d?schema=public&pgbouncer=true&sslmode=require')).toBe('postgresql://u:p@pgbouncer:5432/d?sslmode=require')
+    expect(connectionString('postgresql://u:p@db:5432/d')).toBe('postgresql://u:p@db:5432/d')
+  })
+
+  it('refuses a schema other than that of the data contract', () => {
+    expect(() => connectionString('postgresql://u:p@db:5432/d?schema=tenant')).toThrow('The database schema must be "public", not "tenant"')
   })
 })

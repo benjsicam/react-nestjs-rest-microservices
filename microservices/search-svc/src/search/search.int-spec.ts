@@ -226,7 +226,8 @@ describe.skipIf(!url)('search-svc (OpenSearch)', () => {
     await b.eventually({ query: 'analytical' }, guide)
     await b.eventually({ query: 'lovelace' }, ada)
     await vi.waitFor(async () => expect(await b.index.openSearch.aliased(b.index.alias)).toEqual([b.index.name]), { timeout: 10_000 })
-    await expect(b.index.openSearch.exists(old)).resolves.toBe(false)
+    // Deleted last, a moment after searches use the new version
+    await vi.waitFor(async () => expect(await b.index.openSearch.exists(old)).toBe(false), { timeout: 10_000 })
 
     // An index deleted under search-svc is created and filled again
     await b.index.openSearch.delete(b.index.name)
